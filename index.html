@@ -117,6 +117,8 @@ function show(key){
     f.addEventListener('load',()=>keepInside(f));
     open.set(key,f);$('frames').append(f);
   }
+  // Mobile Control asks the server every 5 seconds even when it is not on screen, so it is closed on switching away.
+  if(current!=='control'&&open.has('control')){open.get('control').remove();open.delete('control');}
   for(const [k,f] of open)f.hidden=k!==current;
   $('frames').hidden=!a;$('home').hidden=!!a;$('reload').hidden=$('close').hidden=!a;
   $('homeBtn').toggleAttribute('aria-current',!a);
@@ -129,6 +131,8 @@ function closeApp(k){open.get(k).remove();open.delete(k);go('');}
 function keepInside(f){
   let d;try{d=f.contentDocument;}catch(e){}
   if(!d)return;
+  // Apps skip their timed refresh while document.hidden is true. Report a background app as hidden to save Supabase usage.
+  try{Object.defineProperty(d,'hidden',{configurable:true,get:()=>f.hidden||document.hidden});}catch(e){}
   d.addEventListener('click',e=>{
     const a=e.target.closest&&e.target.closest('a[target="_top"],a[target="_parent"]');
     if(a&&a.origin===location.origin){e.preventDefault();f.contentWindow.location.href=a.href;}
