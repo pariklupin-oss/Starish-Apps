@@ -134,6 +134,18 @@ function keepInside(f){
     if(a&&a.origin===location.origin){e.preventDefault();f.contentWindow.location.href=a.href;}
   },true);
 }
+// The Report Portal server (Google Apps Script) sends its reply to window.top, which is this menu here, not the app.
+// Hand each reply, with its true sender address, to the app that asked. The app still does its own checks.
+addEventListener('message',e=>{
+  if(!e.source||e.origin===location.origin)return;
+  for(let w=e.source;w!==w.parent;){
+    w=w.parent;
+    if(w===window)return;
+    try{if(w.location.origin!==location.origin)continue;}catch(x){continue;}
+    w.dispatchEvent(new w.MessageEvent('message',{data:e.data,origin:e.origin}));
+    return;
+  }
+});
 $('homeBtn').onclick=()=>go('');
 $('pick').onchange=()=>go($('pick').value);
 $('close').onclick=()=>closeApp(current);
