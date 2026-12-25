@@ -80,7 +80,9 @@ const GROUPS=[
   ['dispatch','Dispatch','Dispatch entry','/starish-dispatch/','/starish-dispatch/icon-192.png'],
   ['loading','Loading Log','Vehicle loading time','/Loading-Timestamp/','/Loading-Timestamp/icon-192.png'],
   ['transport','Transport System','Transport office system','/starish-transport/','/starish-transport/icon-192.png'],
-  ['vehicle','Vehicle Planner','Vehicle planning',R+'vehicle.html','VP']]]
+  ['vehicle','Vehicle Planner','Vehicle planning',R+'vehicle.html','VP']]],
+ ['HR',[
+  ['hr','HR Portal','Attendance, roster, overtime','/Starish-Apps/hr/','HR']]]
 ];
 const APPS=new Map(GROUPS.flatMap(g=>g[1]).map(([key,name,note,url,icon])=>[key,{key,name,note,url,icon}]));
 const $=id=>document.getElementById(id), open=new Map();

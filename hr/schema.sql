@@ -1,0 +1,127 @@
+-- Starish HR Portal: database. Every name starts with hr_, nothing else in the project is touched.
+-- Tables are closed to the public key. The portal works only through hr_login, hr_load and hr_save.
+create table if not exists hr_dept(id bigint generated always as identity primary key, name text not null, active boolean not null default true);
+create unique index if not exists hr_dept_name on hr_dept(lower(name));
+create table if not exists hr_emp(id bigint generated always as identity primary key, code text not null unique, name text not null,
+  dept_id bigint references hr_dept, designation text not null default '', phone text not null default '',
+  shift text not null default 'D' check(shift in('D','N')), weekly_off int check(weekly_off between 0 and 6),
+  joined date, left_on date, active boolean not null default true);
+create table if not exists hr_post(id bigint generated always as identity primary key, dept_id bigint not null references hr_dept, name text not null,
+  need_d int not null default 0 check(need_d between 0 and 999), need_n int not null default 0 check(need_n between 0 and 999), active boolean not null default true);
+create table if not exists hr_punch(emp_id bigint not null references hr_emp, at timestamp not null, dir text not null default '' check(dir in('','I','O')), primary key(emp_id,at));
+create index if not exists hr_punch_at on hr_punch(at);
+create table if not exists hr_att(emp_id bigint not null references hr_emp, day date not null, status text not null check(status in('P','H','A','L')),
+  shift text check(shift in('D','N')), in_at timestamp, out_at timestamp, ot_min int check(ot_min between 0 and 1440), note text not null default '', primary key(emp_id,day));
+create table if not exists hr_roster(emp_id bigint not null references hr_emp, day date not null, shift text not null check(shift in('D','N','O')), primary key(emp_id,day));
+create table if not exists hr_move(id bigint generated always as identity primary key, emp_id bigint not null references hr_emp, to_dept bigint not null references hr_dept,
+  day_from date not null, day_to date, reason text not null default '', cancelled boolean not null default false, created_at timestamptz not null default now(), check(day_to is null or day_to>=day_from));
+create table if not exists hr_rate(id bigint generated always as identity primary key, emp_id bigint not null references hr_emp, eff_from date not null,
+  kind text not null check(kind in('ot','day','month')), amount numeric not null check(amount>=0), unique(emp_id,eff_from));
+create table if not exists hr_holiday(day date primary key, name text not null default '');
+create table if not exists hr_setting(key text primary key, value jsonb not null);
+create table if not exists hr_pin(role text primary key check(role in('admin','supervisor')), hash text not null);
+create table if not exists hr_session(hash text primary key, role text not null, until timestamptz not null);
+create table if not exists hr_fail(at timestamptz not null default now());
+create table if not exists hr_audit(id bigint generated always as identity primary key, at timestamptz not null default now(), role text, op text, p jsonb);
+
+do $$ declare t text; begin
+  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
+    execute format('alter table public.%I enable row level security',t);
+    execute format('revoke all on public.%I from anon, authenticated',t);
+  end loop; end $$;
+
+-- Run from the SQL editor: select hr_set_pin('admin','new-pin');
+create or replace function hr_set_pin(p_role text, p_pin text) returns text language plpgsql security definer set search_path to 'public','extensions' as $$
+begin
+  if length(coalesce(p_pin,''))<6 then raise exception 'PIN kam se kam 6 akshar ka rakhein'; end if;
+  insert into hr_pin values(p_role,crypt(p_pin,gen_salt('bf'))) on conflict(role) do update set hash=excluded.hash;
+  delete from hr_session where role=p_role; delete from hr_fail where true; return 'PIN set';
+end $$;
+
+create or replace function hr_role(p_token text) returns text language sql stable security definer set search_path to 'public','extensions' as
+$$ select role from hr_session where hash=encode(digest(coalesce(p_token,''),'sha256'),'hex') and until>now() $$;
+
+create or replace function hr_login(p_pin text) returns jsonb language plpgsql security definer set search_path to 'public','extensions' as $$
+declare r text; tok text;
+begin
+  delete from hr_fail where at<now()-interval '1 day'; delete from hr_session where until<now();
+  if (select count(*) from hr_fail where at>now()-interval '15 minutes')>=10 then return jsonb_build_object('error','Bahut baar galat PIN dala gaya. 15 minute baad try karein.'); end if;
+  select role into r from hr_pin where hash=crypt(coalesce(p_pin,''),hash) order by role limit 1;
+  if r is null then insert into hr_fail default values; return jsonb_build_object('error','PIN galat hai.'); end if;
+  tok:=encode(gen_random_bytes(24),'hex');
+  insert into hr_session values(encode(digest(tok,'sha256'),'hex'),r,now()+interval '12 hours');
+  return jsonb_build_object('token',tok,'role',r);
+end $$;
+
+create or replace function hr_load(p_token text, p_from date, p_to date) returns jsonb language plpgsql stable security definer set search_path to 'public','extensions' as $$
+declare r text:=hr_role(p_token);
+begin
+  if r is null then return jsonb_build_object('error','login'); end if;
+  if p_to-p_from>200 then return jsonb_build_object('error','Date range bahut bada hai.'); end if;
+  return jsonb_build_object('role',r,
+   'depts',(select coalesce(jsonb_agg(to_jsonb(d) order by name),'[]') from hr_dept d),
+   'emps',(select coalesce(jsonb_agg(to_jsonb(e) order by name),'[]') from hr_emp e),
+   'posts',(select coalesce(jsonb_agg(to_jsonb(x) order by id),'[]') from hr_post x),
+   'punches',(select coalesce(jsonb_agg(jsonb_build_array(emp_id,to_char(at,'YYYY-MM-DD HH24:MI'),dir)),'[]') from hr_punch where at>=p_from and at<p_to+1),
+   'att',(select coalesce(jsonb_agg(jsonb_build_object('emp_id',emp_id,'day',day,'status',status,'shift',shift,'in_at',to_char(in_at,'YYYY-MM-DD HH24:MI'),'out_at',to_char(out_at,'YYYY-MM-DD HH24:MI'),'ot_min',ot_min,'note',note)),'[]') from hr_att where day between p_from and p_to),
+   'roster',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_roster x where day between p_from and p_to),
+   'moves',(select coalesce(jsonb_agg(to_jsonb(x) order by id),'[]') from hr_move x where not cancelled),
+   'holidays',(select coalesce(jsonb_agg(to_jsonb(x) order by day),'[]') from hr_holiday x),
+   'settings',(select coalesce(jsonb_object_agg(key,value),'{}') from hr_setting),
+   'rates',case when r='admin' then (select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_rate x) else '[]'::jsonb end);
+end $$;
+
+create or replace function hr_save(p_token text, p_op text, p jsonb) returns jsonb language plpgsql security definer set search_path to 'public','extensions' as $$
+declare r text:=hr_role(p_token); n int:=0; res jsonb:='{}';
+begin
+  if r is null then return jsonb_build_object('error','login'); end if;
+  if r<>'admin' and p_op in('rates','settings','holiday','holiday_del','pin') then return jsonb_build_object('error','Ye kaam sirf Admin PIN se hoga.'); end if;
+  case p_op
+  when 'dept' then
+    if p->>'id' is null then insert into hr_dept(name) values(trim(p->>'name')) on conflict(lower(name)) do update set active=true;
+    else update hr_dept set name=trim(p->>'name'),active=coalesce((p->>'active')::boolean,active) where id=(p->>'id')::bigint; end if;
+  when 'emps' then -- rows match on code; keys that are not sent keep their old value
+    insert into hr_dept(name) select distinct on(lower(trim(x->>'dept'))) trim(x->>'dept') from jsonb_array_elements(p) x where trim(coalesce(x->>'dept',''))<>'' on conflict do nothing;
+    insert into hr_emp as e(code,name,dept_id,designation,phone,shift,weekly_off,joined,left_on,active)
+    select upper(trim(x->>'code')),trim(x->>'name'),coalesce((x->>'dept_id')::bigint,(select id from hr_dept where lower(name)=lower(trim(x->>'dept')))),
+      coalesce(x->>'designation',''),coalesce(x->>'phone',''),coalesce(x->>'shift','D'),case when x?'weekly_off' then (x->>'weekly_off')::int else 0 end,
+      (x->>'joined')::date,(x->>'left_on')::date,coalesce((x->>'active')::boolean,true) from jsonb_array_elements(p) x
+    on conflict(code) do nothing;
+    update hr_emp e set name=trim(x->>'name'),dept_id=coalesce((x->>'dept_id')::bigint,e.dept_id,(select id from hr_dept where lower(name)=lower(trim(x->>'dept')))),
+      designation=coalesce(nullif(x->>'designation',''),e.designation),phone=coalesce(nullif(x->>'phone',''),e.phone),
+      shift=coalesce(x->>'shift',e.shift),weekly_off=case when x?'weekly_off' then (x->>'weekly_off')::int else e.weekly_off end,
+      joined=case when x?'joined' then (x->>'joined')::date else e.joined end,left_on=case when x?'left_on' then (x->>'left_on')::date else e.left_on end,
+      active=coalesce((x->>'active')::boolean,e.active) from jsonb_array_elements(p) x where e.code=upper(trim(x->>'code'));
+  when 'post' then
+    if p->>'id' is null then insert into hr_post(dept_id,name,need_d,need_n) values((p->>'dept_id')::bigint,trim(p->>'name'),(p->>'need_d')::int,(p->>'need_n')::int);
+    else update hr_post set name=trim(p->>'name'),need_d=(p->>'need_d')::int,need_n=(p->>'need_n')::int,active=coalesce((p->>'active')::boolean,active) where id=(p->>'id')::bigint; end if;
+  when 'punches' then -- [[code,'YYYY-MM-DD HH:MM','I'|'O'|''],...]; sending the same file twice adds nothing
+    insert into hr_punch select e.id,(x->>1)::timestamp,coalesce(x->>2,'') from jsonb_array_elements(p) x join hr_emp e on e.code=upper(trim(x->>0)) on conflict do nothing;
+    get diagnostics n=row_count; res:=jsonb_build_object('added',n);
+  when 'marks' then -- status from a file, never over a hand entry
+    insert into hr_att(emp_id,day,status) select distinct on(e.id,x->>1) e.id,(x->>1)::date,x->>2 from jsonb_array_elements(p) x join hr_emp e on e.code=upper(trim(x->>0)) on conflict do nothing;
+  when 'att' then
+    insert into hr_att select (x->>'emp_id')::bigint,(x->>'day')::date,x->>'status',x->>'shift',(x->>'in_at')::timestamp,(x->>'out_at')::timestamp,(x->>'ot_min')::int,coalesce(x->>'note','') from jsonb_array_elements(p) x
+    on conflict(emp_id,day) do update set status=excluded.status,shift=excluded.shift,in_at=excluded.in_at,out_at=excluded.out_at,ot_min=excluded.ot_min,note=excluded.note;
+  when 'att_del' then delete from hr_att where emp_id=(p->>'emp_id')::bigint and day=(p->>'day')::date;
+  when 'roster' then
+    insert into hr_roster select (x->>'emp_id')::bigint,(x->>'day')::date,x->>'shift' from jsonb_array_elements(p) x on conflict(emp_id,day) do update set shift=excluded.shift;
+  when 'moves' then
+    insert into hr_move(emp_id,to_dept,day_from,day_to,reason) select (x->>'emp_id')::bigint,(x->>'to_dept')::bigint,(x->>'day_from')::date,(x->>'day_to')::date,coalesce(x->>'reason','') from jsonb_array_elements(p) x;
+  when 'move_end' then -- last working day in the other department; before the start day means cancel
+    update hr_move set cancelled=(p->>'day_to')::date<day_from,day_to=case when (p->>'day_to')::date<day_from then day_to else (p->>'day_to')::date end where id=(p->>'id')::bigint;
+  when 'rates' then
+    insert into hr_rate(emp_id,eff_from,kind,amount) select (x->>'emp_id')::bigint,(x->>'eff_from')::date,x->>'kind',(x->>'amount')::numeric from jsonb_array_elements(p) x
+    on conflict(emp_id,eff_from) do update set kind=excluded.kind,amount=excluded.amount;
+  when 'settings' then
+    insert into hr_setting select key,value from jsonb_each(p) on conflict(key) do update set value=excluded.value;
+  when 'holiday' then insert into hr_holiday values((p->>'day')::date,coalesce(p->>'name','')) on conflict(day) do update set name=excluded.name;
+  when 'holiday_del' then delete from hr_holiday where day=(p->>'day')::date;
+  when 'pin' then perform hr_set_pin(p->>'role',p->>'pin');
+  else return jsonb_build_object('error','Unknown op'); end case;
+  insert into hr_audit(role,op,p) values(r,p_op,case when p_op='pin' then jsonb_build_object('role',p->>'role') when p_op in('punches','marks') then jsonb_build_object('rows',jsonb_array_length(p)) else p end);
+  return res||jsonb_build_object('ok',true);
+end $$;
+
+revoke all on function hr_set_pin(text,text), hr_role(text), hr_login(text), hr_load(text,date,date), hr_save(text,text,jsonb) from public, anon, authenticated;
+grant execute on function hr_login(text), hr_load(text,date,date), hr_save(text,text,jsonb) to anon, authenticated;
