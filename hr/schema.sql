@@ -32,6 +32,12 @@ create index if not exists hr_day_day on hr_day(day);
 create table if not exists hr_need(dept_id bigint not null references hr_dept, day date not null, need_d int not null check(need_d between 0 and 999), need_n int not null check(need_n between 0 and 999), primary key(dept_id,day));
 -- Where a person works from this day on, until a later row changes it. An empty post_id means not placed.
 create table if not exists hr_seat(emp_id bigint not null references hr_emp, day date not null, post_id bigint references hr_post, primary key(emp_id,day));
+-- A week (its Monday) whose duty roster is fixed. Nobody can change its shifts or positions until Admin opens it again.
+create table if not exists hr_week(week date primary key check(extract(isodow from week)=1), fixed_at timestamptz not null default now(), by_role text not null);
+-- Why someone was moved on the duty roster. days is how many roster days it covered; 0 means from that day onwards.
+create table if not exists hr_change(id bigint generated always as identity primary key, at timestamptz not null default now(), role text not null, emp_id bigint not null references hr_emp, day date not null, days int not null default 0,
+  from_post bigint references hr_post, to_post bigint references hr_post, from_shift text, to_shift text, reason text not null check(trim(reason)<>''), note text not null default '');
+create index if not exists hr_change_day on hr_change(day);
 create table if not exists hr_holiday(day date primary key, name text not null default '');
 create table if not exists hr_setting(key text primary key, value jsonb not null);
 create table if not exists hr_pin(role text primary key check(role in('admin','supervisor')), hash text not null);
@@ -40,7 +46,7 @@ create table if not exists hr_fail(at timestamptz not null default now());
 create table if not exists hr_audit(id bigint generated always as identity primary key, at timestamptz not null default now(), role text, op text, p jsonb);
 
 do $$ declare t text; begin
-  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_shift','hr_day','hr_need','hr_seat','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
+  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_shift','hr_day','hr_need','hr_seat','hr_week','hr_change','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
     execute format('alter table public.%I enable row level security',t);
     execute format('revoke all on public.%I from anon, authenticated',t);
   end loop; end $$;
@@ -81,6 +87,8 @@ begin
    'att',(select coalesce(jsonb_agg(jsonb_build_object('emp_id',emp_id,'day',day,'status',status,'shift',shift,'in_at',to_char(in_at,'YYYY-MM-DD HH24:MI'),'out_at',to_char(out_at,'YYYY-MM-DD HH24:MI'),'ot_min',ot_min,'note',note,'src',src)),'[]') from hr_att where day between p_from and p_to),
    'needs',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_need x where day<=p_to and day>=coalesce((select max(y.day) from hr_need y where y.dept_id=x.dept_id and y.day<=p_from),p_from)),
    'seats',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_seat x where day<=p_to and day>=coalesce((select max(y.day) from hr_seat y where y.emp_id=x.emp_id and y.day<=p_from),p_from)),
+   'weeks',(select coalesce(jsonb_agg(jsonb_build_object('week',week,'on',to_char(fixed_at at time zone 'Asia/Kolkata','YYYY-MM-DD'),'by',by_role)),'[]') from hr_week),
+   'changes',(select coalesce(jsonb_agg(to_jsonb(x)-'at'||jsonb_build_object('on',to_char(at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI')) order by id),'[]') from hr_change x where day between p_from and p_to),
    'shifts',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_shift x),
    'days',(select coalesce(jsonb_agg(jsonb_build_array(emp_id,day,shift_id)),'[]') from hr_day where day between p_from and p_to),
    'roster',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_roster x where day between p_from and p_to),
@@ -94,7 +102,8 @@ create or replace function hr_save(p_token text, p_op text, p jsonb) returns jso
 declare r text:=hr_role(p_token); n int:=0; res jsonb:='{}';
 begin
   if r is null then return jsonb_build_object('error','login'); end if;
-  if r<>'admin' and p_op in('rates','settings','holiday','holiday_del','pin') then return jsonb_build_object('error','Only the Admin PIN can do this.'); end if;
+  if r<>'admin' and p_op in('rates','settings','holiday','holiday_del','pin','week_open') then return jsonb_build_object('error','Only the Admin PIN can do this.'); end if;
+  if p_op in('roster','seats','change') and exists(select 1 from jsonb_array_elements(case when p_op='change' then (p->'rows')||(p->'seats') else p end) x join hr_week w on w.week=date_trunc('week',(x->>'day')::date)::date) then return jsonb_build_object('error','The roster of this week is fixed. Admin can open it for changes.'); end if;
   case p_op
   when 'dept' then
     if p->>'id' is null then insert into hr_dept(name) values(trim(p->>'name')) on conflict(lower(name)) do update set active=true;
@@ -118,6 +127,17 @@ begin
     insert into hr_need select (x->>'dept_id')::bigint,(x->>'day')::date,(x->>'need_d')::int,(x->>'need_n')::int from jsonb_array_elements(p) x on conflict(dept_id,day) do update set need_d=excluded.need_d,need_n=excluded.need_n;
   when 'seats' then
     insert into hr_seat select (x->>'emp_id')::bigint,(x->>'day')::date,(x->>'post_id')::bigint from jsonb_array_elements(p) x on conflict(emp_id,day) do update set post_id=excluded.post_id;
+  when 'change' then -- {rows,seats,log}: shifts, positions and the reason, saved together
+    insert into hr_roster select (x->>'emp_id')::bigint,(x->>'day')::date,x->>'shift' from jsonb_array_elements(p->'rows') x on conflict(emp_id,day) do update set shift=excluded.shift;
+    insert into hr_seat select (x->>'emp_id')::bigint,(x->>'day')::date,(x->>'post_id')::bigint from jsonb_array_elements(p->'seats') x on conflict(emp_id,day) do update set post_id=excluded.post_id;
+    insert into hr_change(role,emp_id,day,days,from_post,to_post,from_shift,to_shift,reason,note) select r,(x->>'emp_id')::bigint,(x->>'day')::date,(x->>'days')::int,(x->>'from_post')::bigint,(x->>'to_post')::bigint,x->>'from_shift',x->>'to_shift',x->>'reason',coalesce(x->>'note','') from jsonb_array_elements(p->'log') x;
+  when 'week_fix' then -- {week,rows:[roster],seats:[...]}: saves the whole week and closes it in one step
+    if exists(select 1 from hr_week where week=(p->>'week')::date) then return jsonb_build_object('error','This week is already fixed.'); end if;
+    if exists(select 1 from jsonb_array_elements((p->'rows')||(p->'seats')) x where (x->>'day')::date not between (p->>'week')::date and (p->>'week')::date+6) then return jsonb_build_object('error','A date is outside this week.'); end if;
+    insert into hr_roster select (x->>'emp_id')::bigint,(x->>'day')::date,x->>'shift' from jsonb_array_elements(p->'rows') x on conflict(emp_id,day) do update set shift=excluded.shift;
+    insert into hr_seat select (x->>'emp_id')::bigint,(x->>'day')::date,(x->>'post_id')::bigint from jsonb_array_elements(p->'seats') x on conflict(emp_id,day) do update set post_id=excluded.post_id;
+    insert into hr_week(week,by_role) values((p->>'week')::date,r);
+  when 'week_open' then delete from hr_week where week=(p->>'week')::date;
   when 'punches' then -- [[code,'YYYY-MM-DD HH:MM','I'|'O'|''],...]; sending the same file twice adds nothing
     with ins as (insert into hr_punch as h select distinct on(e.id,(x->>1)::timestamp) e.id,(x->>1)::timestamp,coalesce(x->>2,'') from jsonb_array_elements(p) x join hr_emp e on e.code=upper(trim(x->>0)) order by e.id,(x->>1)::timestamp,coalesce(x->>2,'') desc
       on conflict(emp_id,at) do update set dir=excluded.dir where excluded.dir<>'' and h.dir<>excluded.dir returning (xmax=0) fresh)
@@ -147,7 +167,7 @@ begin
   when 'holiday_del' then delete from hr_holiday where day=(p->>'day')::date;
   when 'pin' then perform hr_set_pin(p->>'role',p->>'pin');
   else return jsonb_build_object('error','Unknown op'); end case;
-  insert into hr_audit(role,op,p) values(r,p_op,case when p_op='pin' then jsonb_build_object('role',p->>'role') when p_op in('punches','days') then jsonb_build_object('rows',jsonb_array_length(p)) when p_op='marks' then p->'rows' else p end);
+  insert into hr_audit(role,op,p) values(r,p_op,case when p_op='pin' then jsonb_build_object('role',p->>'role') when p_op in('punches','days') then jsonb_build_object('rows',jsonb_array_length(p)) when p_op='marks' then p->'rows' when p_op='week_fix' then jsonb_build_object('week',p->'week') else p end);
   return res||jsonb_build_object('ok',true);
 end $$;
 

@@ -81,6 +81,7 @@ class Model{
     this.shifts=new Map((data.shifts||[]).map(x=>[x.id,ownShift(x)]));this.shiftName=new Map((data.shifts||[]).map(x=>[x.id,x]));
     this.dsh=group((data.days||[]).slice().sort((a,b)=>a[1]<b[1]?-1:1),r=>r[0]);this.last=new Map();
     this.needs=group((data.needs||[]).slice().sort((a,b)=>a.day<b.day?-1:1),r=>r.dept_id);
+    this.weeks=new Map((data.weeks||[]).map(w=>[w.week,w]));
     this.post=new Map(data.posts.map(p=>[p.id,p]));this.seats=group((data.seats||[]).slice().sort((a,b)=>a.day<b.day?-1:1),r=>r.emp_id);
     this.ses=new Map();this.has=new Set();this.cache=new Map();
     const pun=group(data.punches,r=>r[0]);
@@ -113,6 +114,7 @@ class Model{
     return l?l.shift:this.own(e,day)?.cls||e.shift||'D';
   }
   // The machine position a person works at. It stays in force until changed; a later transfer to another department suspends it.
+  fixed(day){return this.weeks.get(addDays(day,-((weekday(day)+6)%7)))||null;}
   seatRow(e,day){let x=null;for(const r of this.seats.get(e.id)||[])if(r.day<=day)x=r;return x;}
   seat(e,day){
     const r=this.seatRow(e,day),p=r&&this.post.get(r.post_id),m=this.moveOn(e,day);
