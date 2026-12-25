@@ -5,10 +5,10 @@ function live(){
   let token='';try{token=sessionStorage.getItem('hr_token')||'';}catch(e){}
   async function rpc(name,body){
     let r;try{r=await fetch(C.url+'/rest/v1/rpc/'+name,{method:'POST',headers:{'content-type':'application/json',apikey:C.key},body:JSON.stringify(body)});}
-    catch(e){throw Error('Internet ya server se connection nahi hua. Dobara try karein.');}
+    catch(e){throw Error('Could not reach the server. Check the internet and try again.');}
     const j=await r.json().catch(()=>null);
-    if(!r.ok)throw Error('Save/load nahi hua: '+((j&&j.message)||r.status));
-    if(j&&j.error){if(j.error==='login'){token='';const e=Error('Login ka samay khatam. Dobara PIN dalein.');e.login=true;throw e;}throw Error(j.error);}
+    if(!r.ok)throw Error('Could not save or load: '+((j&&j.message)||r.status));
+    if(j&&j.error){if(j.error==='login'){token='';const e=Error('Your login has ended. Enter the PIN again.');e.login=true;throw e;}throw Error(j.error);}
     return j;
   }
   return {demo:false,get signedIn(){return !!token;},
@@ -31,7 +31,8 @@ function demo(){
       const old=e.dept_id;for(const k in r)if(k!=='code'&&r[k]!==''&&r[k]!==undefined)e[k]=r[k];e.dept_id=r.dept_id??old??dept(dn);}},
     post(p){if(p.id==null)S.posts.push({id:++id,active:true,...p});else Object.assign(S.posts.find(x=>x.id===p.id),p);},
     punches(p){const seen=new Set(S.punches.map(r=>r[0]+r[1]));let added=0;for(const [c,t,d] of p){const e=byCode(c);if(e&&!seen.has(e.id+t)){seen.add(e.id+t);S.punches.push([e.id,t,d]);added++;}}return {added};},
-    marks(p){for(const [c,day,status] of p){const e=byCode(c);if(e&&!S.att.some(a=>a.emp_id===e.id&&a.day===day))S.att.push({emp_id:e.id,day,status,shift:null,in_at:null,out_at:null,ot_min:null,note:''});}},
+    marks(p){S.att=S.att.filter(a=>!(a.src==='file'&&p.days.includes(a.day)&&p.codes.includes(S.emps.find(e=>e.id===a.emp_id).code)));for(const [c,day,status] of p.rows){const e=byCode(c);if(e&&!S.att.some(a=>a.emp_id===e.id&&a.day===day))S.att.push({emp_id:e.id,day,status,shift:null,in_at:null,out_at:null,ot_min:null,note:'',src:'file'});}},
+    days(p){for(const x of p){const e=byCode(x.code);if(!e)continue;let s=S.shifts.find(y=>y.name===x.name&&y.start_t===x.start&&y.end_t===x.end);if(!s)S.shifts.push(s={id:++id,name:x.name,start_t:x.start,end_t:x.end});put(S.days,r=>r[0]===e.id&&r[1]===x.day,[e.id,x.day,s.id]);}},
     att(p){for(const x of p)put(S.att,a=>a.emp_id===x.emp_id&&a.day===x.day,x);},
     att_del(p){S.att=S.att.filter(a=>!(a.emp_id===p.emp_id&&a.day===p.day));},
     roster(p){for(const x of p)put(S.roster,a=>a.emp_id===x.emp_id&&a.day===x.day,x);},
@@ -42,14 +43,14 @@ function demo(){
     holiday(p){put(S.holidays,h=>h.day===p.day,p);},holiday_del(p){S.holidays=S.holidays.filter(h=>h.day!==p.day);},pin(){}
   };
   return {demo:true,signedIn:true,async login(){},logout(){},
-    async load(a,b){const inn=d=>d>=a&&d<=b;return JSON.parse(JSON.stringify({...S,role:'admin',punches:S.punches.filter(r=>inn(r[1].slice(0,10))),att:S.att.filter(r=>inn(r.day)),roster:S.roster.filter(r=>inn(r.day)),moves:S.moves.filter(m=>!m.cancelled)}));},
+    async load(a,b){const inn=d=>d>=a&&d<=b;return JSON.parse(JSON.stringify({...S,role:'admin',punches:S.punches.filter(r=>inn(r[1].slice(0,10))),att:S.att.filter(r=>inn(r.day)),days:S.days.filter(r=>inn(r[1])),roster:S.roster.filter(r=>inn(r.day)),moves:S.moves.filter(m=>!m.cancelled)}));},
     async save(op,p){return {ok:true,...(ops[op](JSON.parse(JSON.stringify(p)))||{})};}};
 }
 // Made-up staff, so the portal can be tried before real data is loaded.
 function sample(){
   let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,pick=a=>a[Math.floor(rnd()*a.length)];
   const now=window.HR.plantNow(),today=HR.fromMin(now).slice(0,10);
-  const S={depts:[],emps:[],posts:[],punches:[],att:[],roster:[],moves:[],rates:[],holidays:[],settings:{}};
+  const S={depts:[],emps:[],posts:[],punches:[],att:[],roster:[],moves:[],rates:[],holidays:[],settings:{},shifts:[],days:[]};
   const plan=[['Corrugation',26,[['Corrugation line',8,8],['Reel loading',2,2]],.1],['Printing',19,[['Printer 1',5,5],['Printer 2',4,4]],.35],['Punching',10,[['Flat punching',4,2],['Manual punching',2,0]],.1],
     ['Stitching & Pasting',21,[['Auto stitching',3,3],['Folder gluer',3,2],['Manual pasting',2,0]],.08],['Dispatch',8,[['Loading',5,4]],.4],['Quality',6,[['Line checking',2,2]],.1],['Maintenance',6,[['Breakdown team',2,2]],.15],['Store',5,[['RM store',2,1]],.05]];
   const A=['Ramesh','Suresh','Mahesh','Dinesh','Rajesh','Mukul','Anil','Sunil','Vijay','Ajay','Sanjay','Rakesh','Deepak','Pankaj','Manoj','Santosh','Ravi','Kiran','Asha','Sunita','Rekha','Geeta','Arjun','Naresh','Kailash'],B=['Kumar','Sharma','Yadav','Patel','Verma','Singh','Meena','Joshi','Saini','Gupta','Das','Nayak'];
@@ -63,13 +64,13 @@ function sample(){
       for(let d=-48;d<=0;d++){
         const day=HR.addDays(today,d);if(HR.weekday(day)===0&&rnd()>.06)continue;if(rnd()<.085)continue;
         const base=HR.dayNo(day)*1440,late=Math.round(rnd()*rnd()*30)-12,over=rnd()<otp?60+Math.round(rnd()*4)*30:Math.round(rnd()*14);
-        const a=base+(shift==='D'?470:1110)+late,b=base+(shift==='D'?1110:1710)+over+3;
+        const a=base+(shift==='D'?470:1070)+late,b=base+(shift==='D'?1110:1710)+over+3;
         if(a<=now)S.punches.push([n,HR.fromMin(a),'']);if(b<=now&&rnd()>.008)S.punches.push([n,HR.fromMin(b),'']);
       }
     }
   });
-  const y=HR.addDays(today,-1);S.att.push({emp_id:104,day:today,status:'L',shift:null,in_at:null,out_at:null,ot_min:null,note:'Shaadi'});
-  S.moves.push({id:1,emp_id:160,to_dept:2,day_from:y,day_to:HR.addDays(today,2),reason:'Printing me kaam jyada',cancelled:false});
+  const y=HR.addDays(today,-1);S.att.push({emp_id:104,day:today,status:'L',shift:null,in_at:null,out_at:null,ot_min:null,note:'Family wedding'});
+  S.moves.push({id:1,emp_id:160,to_dept:2,day_from:y,day_to:HR.addDays(today,2),reason:'Extra printing work',cancelled:false});
   return S;
 }
 window.HR.plantNow=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return HR.toMin(`${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`);};
