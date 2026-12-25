@@ -23,7 +23,7 @@ const need=()=>V.page==='overtime'||V.page==='roster'&&V.rview==='why'?[V.month+
 async function show(){
   $('#demo').hidden=!Store.demo;
   if(!Store.signedIn)return login();
-  $('#top').hidden=false;$('#out').hidden=Store.demo;
+  $('#top').hidden=false;$('#out').hidden=Store.demo;installBtn();
   $('#nav').innerHTML=PAGES.map(([k,n])=>`<a href="#${k}"${k===V.page?' aria-current="page"':''}>${n}</a>`).join('');
   const cur=$('#nav [aria-current]');if(cur)$('#nav').scrollLeft=cur.offsetLeft-$('#nav').offsetLeft-40;
   try{if(!win)$('#main').innerHTML='<p class="wait">Loading…</p>';await ensure(...need());draw();}catch(e){fail(e);}
@@ -395,6 +395,18 @@ const FORM={
       if(R.days.length)V.day=R.days.at(-1);win=null;await ensure(...need());$('#dlg').close();draw();toast(R.punches.length?`${n} new punches added.${n<R.punches.length?' The rest were already there.':''}`:'Staff list added.');}
     catch(e){b.disabled=false;b.textContent='Upload to portal';fail(e);}finally{busy=false;}
   }
+};
+
+// ---- install as an app ----
+let ask=null;
+// Inside the Starish Apps menu, or when already opened as an app, there is nothing to install.
+const canInstall=()=>!Store.demo&&window.top===window&&!matchMedia('(display-mode: standalone)').matches&&!navigator.standalone;
+const installBtn=()=>{$('#install').hidden=!canInstall();};
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;});
+addEventListener('appinstalled',()=>{ask=null;$('#install').hidden=true;toast('HR Portal is installed.');});
+DO.install=async()=>{
+  if(ask){const a=ask;ask=null;a.prompt();await a.userChoice;return;}
+  dialog('Install HR Portal','<p><b>Computer (Chrome):</b> open the menu ⋮ at the top right, then Cast, save and share, then Install page as app.</p><p><b>Computer (Edge):</b> open the menu …, then More tools, then Apps, then Install this site as an app.</p><p><b>Android (Chrome):</b> open the menu ⋮, then Add to Home screen, then Install.</p><p><b>iPhone (Safari):</b> tap Share, then Add to Home Screen.</p>');
 };
 
 // ---- events ----
