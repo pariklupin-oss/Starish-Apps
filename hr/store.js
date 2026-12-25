@@ -30,6 +30,7 @@ function demo(){
     emps(p){for(const x of p){let e=byCode(x.code);const {dept:dn,...r}=x;if(!e)S.emps.push(e={id:++id,code:x.code.trim().toUpperCase(),dept_id:null,designation:'',phone:'',shift:'D',weekly_off:0,joined:null,left_on:null,active:true});
       const old=e.dept_id;for(const k in r)if(k!=='code'&&r[k]!==''&&r[k]!==undefined)e[k]=r[k];e.dept_id=r.dept_id??old??dept(dn);}},
     post(p){if(p.id==null)S.posts.push({id:++id,active:true,...p});else Object.assign(S.posts.find(x=>x.id===p.id),p);},
+    needs(p){for(const x of p)put(S.needs,a=>a.dept_id===x.dept_id&&a.day===x.day,x);},
     punches(p){const seen=new Set(S.punches.map(r=>r[0]+r[1]));let added=0;for(const [c,t,d] of p){const e=byCode(c);if(e&&!seen.has(e.id+t)){seen.add(e.id+t);S.punches.push([e.id,t,d]);added++;}}return {added};},
     marks(p){S.att=S.att.filter(a=>!(a.src==='file'&&p.days.includes(a.day)&&p.codes.includes(S.emps.find(e=>e.id===a.emp_id).code)));for(const [c,day,status] of p.rows){const e=byCode(c);if(e&&!S.att.some(a=>a.emp_id===e.id&&a.day===day))S.att.push({emp_id:e.id,day,status,shift:null,in_at:null,out_at:null,ot_min:null,note:'',src:'file'});}},
     days(p){for(const x of p){const e=byCode(x.code);if(!e)continue;let s=S.shifts.find(y=>y.name===x.name&&y.start_t===x.start&&y.end_t===x.end);if(!s)S.shifts.push(s={id:++id,name:x.name,start_t:x.start,end_t:x.end});put(S.days,r=>r[0]===e.id&&r[1]===x.day,[e.id,x.day,s.id]);}},
@@ -50,7 +51,7 @@ function demo(){
 function sample(){
   let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,pick=a=>a[Math.floor(rnd()*a.length)];
   const now=window.HR.plantNow(),today=HR.fromMin(now).slice(0,10);
-  const S={depts:[],emps:[],posts:[],punches:[],att:[],roster:[],moves:[],rates:[],holidays:[],settings:{},shifts:[],days:[]};
+  const S={depts:[],emps:[],posts:[],punches:[],att:[],roster:[],moves:[],rates:[],holidays:[],settings:{},shifts:[],days:[],needs:[]};
   const plan=[['Corrugation',26,[['Corrugation line',8,8],['Reel loading',2,2]],.1],['Printing',19,[['Printer 1',5,5],['Printer 2',4,4]],.35],['Punching',10,[['Flat punching',4,2],['Manual punching',2,0]],.1],
     ['Stitching & Pasting',21,[['Auto stitching',3,3],['Folder gluer',3,2],['Manual pasting',2,0]],.08],['Dispatch',8,[['Loading',5,4]],.4],['Quality',6,[['Line checking',2,2]],.1],['Maintenance',6,[['Breakdown team',2,2]],.15],['Store',5,[['RM store',2,1]],.05]];
   const A=['Ramesh','Suresh','Mahesh','Dinesh','Rajesh','Mukul','Anil','Sunil','Vijay','Ajay','Sanjay','Rakesh','Deepak','Pankaj','Manoj','Santosh','Ravi','Kiran','Asha','Sunita','Rekha','Geeta','Arjun','Naresh','Kailash'],B=['Kumar','Sharma','Yadav','Patel','Verma','Singh','Meena','Joshi','Saini','Gupta','Das','Nayak'];
@@ -71,6 +72,8 @@ function sample(){
   });
   const y=HR.addDays(today,-1);S.att.push({emp_id:104,day:today,status:'L',shift:null,in_at:null,out_at:null,ot_min:null,note:'Family wedding'});
   S.moves.push({id:1,emp_id:160,to_dept:2,day_from:y,day_to:HR.addDays(today,2),reason:'Extra printing work',cancelled:false});
+  // Workload changes from week to week.
+  for(const [ago,k] of [[40,0],[14,1],[3,0]])S.depts.slice(0,4).forEach(d=>{const p=S.posts.filter(x=>x.dept_id===d.id),s=(f)=>p.reduce((a,x)=>a+x[f],0);S.needs.push({dept_id:d.id,day:HR.addDays(today,-ago),need_d:s('need_d')+k*(d.id%2?-2:1),need_n:s('need_n')+(k&&d.id===2?1:0)});});
   return S;
 }
 window.HR.plantNow=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return HR.toMin(`${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`);};

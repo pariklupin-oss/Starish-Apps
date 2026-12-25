@@ -79,6 +79,7 @@ class Model{
     this.rat=group((data.rates||[]).slice().sort((a,b)=>a.eff_from<b.eff_from?-1:a.eff_from>b.eff_from?1:a.id-b.id),r=>r.emp_id);
     this.shifts=new Map((data.shifts||[]).map(x=>[x.id,ownShift(x)]));this.shiftName=new Map((data.shifts||[]).map(x=>[x.id,x]));
     this.dsh=group((data.days||[]).slice().sort((a,b)=>a[1]<b[1]?-1:1),r=>r[0]);this.last=new Map();
+    this.needs=group((data.needs||[]).slice().sort((a,b)=>a.day<b.day?-1:1),r=>r.dept_id);
     this.ses=new Map();this.has=new Set();this.cache=new Map();
     const pun=group(data.punches,r=>r[0]);
     for(const [id,rows] of pun){
@@ -150,11 +151,17 @@ class Model{
   }
   otAmount(v){if(!v.ot)return 0;const r=this.otRate(v.e,v.day);return r==null?null:v.ot/60*r;}
   staff(day){return this.d.emps.filter(e=>this.employed(e,day));}
-  need(dept,shift){let n=0;for(const p of this.d.posts)if(p.active&&(dept==null||p.dept_id===dept))n+=shift==='D'?+p.need_d:shift==='N'?+p.need_n:+p.need_d+ +p.need_n;return n;}
+  // The requirement entered for a date stays in force until a later date changes it.
+  needRow(dept,day){let x=null;for(const r of this.needs.get(dept)||[])if(r.day<=day)x=r;return x;}
+  // Before the first dated entry, the standard numbers per machine are used.
+  need(dept,shift,day){
+    const pick=x=>shift==='D'?+x.need_d:shift==='N'?+x.need_n:+x.need_d+ +x.need_n,r=this.needRow(dept,day);if(r)return pick(r);
+    let n=0;for(const p of this.d.posts)if(p.active&&p.dept_id===dept)n+=pick(p);return n;
+  }
   // One line per department for one day. shift '' = both.
   board(day,shift){
     const m=new Map(this.d.depts.filter(x=>x.active).map(x=>[x.id,{id:x.id,name:x.name}]));m.set(null,{id:null,name:'No department'});
-    for(const r of m.values())Object.assign(r,{total:0,P:0,A:0,L:0,O:0,W:0,X:0,D:0,N:0,ot:0,moved:0,need:r.id==null?0:this.need(r.id,shift),needD:r.id==null?0:this.need(r.id,'D'),needN:r.id==null?0:this.need(r.id,'N')});
+    for(const r of m.values())Object.assign(r,{total:0,P:0,A:0,L:0,O:0,W:0,X:0,D:0,N:0,ot:0,moved:0,need:r.id==null?0:this.need(r.id,shift,day)});
     for(const e of this.staff(day)){
       const v=this.at(e,day);if(shift&&v.shift!==shift)continue;
       const r=m.get(v.dept)||m.get(null);r.total++;r[v.st==='H'?'P':v.st]++;if(v.here)r[v.shift]++;r.ot+=v.ot;if(this.homeOn(e,day)!==v.dept)r.moved++;
@@ -182,13 +189,13 @@ class Model{
   // How many people does each department really need on its roll, against how many it has?
   analyse(from,to){
     const c=this.cfg,end=to>this.today?this.today:to,rows=new Map();
-    for(const x of this.d.depts)if(x.active)rows.set(x.id,{id:x.id,name:x.name,needD:this.need(x.id,'D'),needN:this.need(x.id,'N'),roll:0,due:0,came:0,slots:0,D:0,N:0,ot:0,otAmt:0,otRated:0,noRate:0});
+    for(const x of this.d.depts)if(x.active)rows.set(x.id,{id:x.id,name:x.name,sumD:0,sumN:0,peak:0,roll:0,due:0,came:0,slots:0,D:0,N:0,ot:0,otAmt:0,otRated:0,noRate:0});
     let used=0;
     for(const day of from>end?[]:range(from,end)){
       const vs=this.staff(day).map(e=>this.at(e,day));
       if(vs.some(v=>v.st==='W')||!vs.some(v=>v.here)||vs.filter(v=>v.st==='X').length>vs.length*.2)continue;       // skip days with no or part data
       const due=vs.filter(v=>v.st!=='O').length,open=due>=vs.length*.3;  // plant closed (Sunday, holiday)
-      if(open)used++;
+      if(open){used++;for(const r of rows.values()){const a=this.need(r.id,'D',day),b=this.need(r.id,'N',day);r.sumD+=a;r.sumN+=b;r.peak=Math.max(r.peak,a+b);}}
       for(const v of vs){
         const r=rows.get(v.dept);if(!r)continue;
         r.ot+=v.ot;if(v.ot){const a=this.otAmount(v);if(a==null)r.noRate+=v.ot;else{r.otAmt+=a;r.otRated+=v.ot;}}
@@ -199,11 +206,11 @@ class Model{
     for(const e of this.staff(end)){const r=rows.get(this.deptOn(e,end));if(r)r.roll++;}
     const list=[...rows.values()];
     for(const r of list){
-      r.need=r.needD+r.needN;r.set=r.need>0;r.data=r.slots>0;
+      r.needD=used?r.sumD/used:0;r.needN=used?r.sumN/used:0;r.need=r.needD+r.needN;r.set=r.need>0;r.data=r.slots>0;
       r.rate=r.data?r.came/r.slots:null;                        // share of the roll that is really on the floor on a working day
       r.attend=r.due?Math.min(1,r.came/r.due):null;
       r.avgD=used?r.D/used:0;r.avgN=used?r.N/used:0;
-      r.want=r.set&&r.rate>0?Math.ceil(r.need/r.rate-.05):null;
+      r.want=r.set&&r.rate>0?Math.ceil(r.need/r.rate-.05):null;r.wantPeak=r.want==null?null:Math.ceil(r.peak/r.rate-.05);
       r.gap=r.want==null?null:r.roll-r.want;
       r.otMonth=used?r.ot/60/used*c.month_days:0;r.otCost=used?r.otAmt/used*c.month_days:0;
       r.perHour=r.otRated?r.otAmt/(r.otRated/60):0;
