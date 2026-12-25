@@ -6,6 +6,10 @@
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0f2043">
 <title>Starish Apps</title>
+<script>
+// The installed app covers only index.html (see README). At the bare folder address its window would show the site address on top.
+if(location.pathname.endsWith('/'))history.replaceState(null,'','index.html'+location.search+location.hash);
+</script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
