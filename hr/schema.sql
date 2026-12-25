@@ -32,7 +32,7 @@ create index if not exists hr_day_day on hr_day(day);
 create table if not exists hr_need(dept_id bigint not null references hr_dept, day date not null, need_d int not null check(need_d between 0 and 999), need_n int not null check(need_n between 0 and 999), primary key(dept_id,day));
 -- Where a person works from this day on, until a later row changes it. An empty post_id means not placed.
 create table if not exists hr_seat(emp_id bigint not null references hr_emp, day date not null, post_id bigint references hr_post, primary key(emp_id,day));
--- A week (its Monday) whose duty roster is fixed. Nobody can change its shifts or positions until Admin opens it again.
+-- A week (its Monday) whose duty roster is fixed. Nobody can change its shifts or positions until it is opened again.
 create table if not exists hr_week(week date primary key check(extract(isodow from week)=1), fixed_at timestamptz not null default now(), by_role text not null);
 -- Why someone was moved on the duty roster. days is how many roster days it covered; 0 means from that day onwards.
 create table if not exists hr_change(id bigint generated always as identity primary key, at timestamptz not null default now(), role text not null, emp_id bigint not null references hr_emp, day date not null, days int not null default 0,
@@ -56,7 +56,7 @@ create or replace function hr_set_pin(p_role text, p_pin text) returns text lang
 begin
   if length(coalesce(p_pin,''))<6 then raise exception 'PIN must be at least 6 characters'; end if;
   insert into hr_pin values(p_role,crypt(p_pin,gen_salt('bf'))) on conflict(role) do update set hash=excluded.hash;
-  delete from hr_session where role=p_role; delete from hr_fail where true; return 'PIN set';
+  delete from hr_session where role=p_role; if p_role='admin' then delete from hr_fail where true; end if; return 'PIN set';
 end $$;
 
 create or replace function hr_role(p_token text) returns text language sql stable security definer set search_path to 'public','extensions' as
@@ -95,15 +95,15 @@ begin
    'moves',(select coalesce(jsonb_agg(to_jsonb(x) order by id),'[]') from hr_move x where not cancelled),
    'holidays',(select coalesce(jsonb_agg(to_jsonb(x) order by day),'[]') from hr_holiday x),
    'settings',(select coalesce(jsonb_object_agg(key,value),'{}') from hr_setting),
-   'rates',case when r='admin' then (select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_rate x) else '[]'::jsonb end);
+   'rates',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_rate x));
 end $$;
 
 create or replace function hr_save(p_token text, p_op text, p jsonb) returns jsonb language plpgsql security definer set search_path to 'public','extensions' as $$
 declare r text:=hr_role(p_token); n int:=0; res jsonb:='{}';
 begin
   if r is null then return jsonb_build_object('error','login'); end if;
-  if r<>'admin' and p_op in('rates','settings','holiday','holiday_del','pin','week_open') then return jsonb_build_object('error','Only the Admin PIN can do this.'); end if;
-  if p_op in('roster','seats','change') and exists(select 1 from jsonb_array_elements(case when p_op='change' then (p->'rows')||(p->'seats') else p end) x join hr_week w on w.week=date_trunc('week',(x->>'day')::date)::date) then return jsonb_build_object('error','The roster of this week is fixed. Admin can open it for changes.'); end if;
+  if r<>'admin' and p_op='pin' and p->>'role' is distinct from r then return jsonb_build_object('error','Only Admin can change this PIN.'); end if;
+  if p_op in('roster','seats','change') and exists(select 1 from jsonb_array_elements(case when p_op='change' then (p->'rows')||(p->'seats') else p end) x join hr_week w on w.week=date_trunc('week',(x->>'day')::date)::date) then return jsonb_build_object('error','The roster of this week is fixed. Open it for changes first.'); end if;
   case p_op
   when 'dept' then
     if p->>'id' is null then insert into hr_dept(name) values(trim(p->>'name')) on conflict(lower(name)) do update set active=true;
