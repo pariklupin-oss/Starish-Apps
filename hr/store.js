@@ -31,6 +31,7 @@ function demo(){
       const old=e.dept_id;for(const k in r)if(k!=='code'&&r[k]!==''&&r[k]!==undefined)e[k]=r[k];e.dept_id=r.dept_id??old??dept(dn);}},
     post(p){if(p.id==null)S.posts.push({id:++id,active:true,...p});else Object.assign(S.posts.find(x=>x.id===p.id),p);},
     needs(p){for(const x of p)put(S.needs,a=>a.dept_id===x.dept_id&&a.day===x.day,x);},
+    seats(p){for(const x of p)put(S.seats,a=>a.emp_id===x.emp_id&&a.day===x.day,x);},
     punches(p){const seen=new Set(S.punches.map(r=>r[0]+r[1]));let added=0;for(const [c,t,d] of p){const e=byCode(c);if(e&&!seen.has(e.id+t)){seen.add(e.id+t);S.punches.push([e.id,t,d]);added++;}}return {added};},
     marks(p){S.att=S.att.filter(a=>!(a.src==='file'&&p.days.includes(a.day)&&p.codes.includes(S.emps.find(e=>e.id===a.emp_id).code)));for(const [c,day,status] of p.rows){const e=byCode(c);if(e&&!S.att.some(a=>a.emp_id===e.id&&a.day===day))S.att.push({emp_id:e.id,day,status,shift:null,in_at:null,out_at:null,ot_min:null,note:'',src:'file'});}},
     days(p){for(const x of p){const e=byCode(x.code);if(!e)continue;let s=S.shifts.find(y=>y.name===x.name&&y.start_t===x.start&&y.end_t===x.end);if(!s)S.shifts.push(s={id:++id,name:x.name,start_t:x.start,end_t:x.end});put(S.days,r=>r[0]===e.id&&r[1]===x.day,[e.id,x.day,s.id]);}},
@@ -51,17 +52,17 @@ function demo(){
 function sample(){
   let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,pick=a=>a[Math.floor(rnd()*a.length)];
   const now=window.HR.plantNow(),today=HR.fromMin(now).slice(0,10);
-  const S={depts:[],emps:[],posts:[],punches:[],att:[],roster:[],moves:[],rates:[],holidays:[],settings:{},shifts:[],days:[],needs:[]};
+  const S={depts:[],emps:[],posts:[],punches:[],att:[],roster:[],moves:[],rates:[],holidays:[],settings:{},shifts:[],days:[],needs:[],seats:[]};
   const plan=[['Corrugation',26,[['Corrugation line',8,8],['Reel loading',2,2]],.1],['Printing',19,[['Printer 1',5,5],['Printer 2',4,4]],.35],['Punching',10,[['Flat punching',4,2],['Manual punching',2,0]],.1],
     ['Stitching & Pasting',21,[['Auto stitching',3,3],['Folder gluer',3,2],['Manual pasting',2,0]],.08],['Dispatch',8,[['Loading',5,4]],.4],['Quality',6,[['Line checking',2,2]],.1],['Maintenance',6,[['Breakdown team',2,2]],.15],['Store',5,[['RM store',2,1]],.05]];
   const A=['Ramesh','Suresh','Mahesh','Dinesh','Rajesh','Mukul','Anil','Sunil','Vijay','Ajay','Sanjay','Rakesh','Deepak','Pankaj','Manoj','Santosh','Ravi','Kiran','Asha','Sunita','Rekha','Geeta','Arjun','Naresh','Kailash'],B=['Kumar','Sharma','Yadav','Patel','Verma','Singh','Meena','Joshi','Saini','Gupta','Das','Nayak'];
   let n=100;
   plan.forEach(([name,count,posts,otp],i)=>{
-    S.depts.push({id:i+1,name,active:true});posts.forEach((p,k)=>S.posts.push({id:i*10+k+1,dept_id:i+1,name:p[0],need_d:p[1],need_n:p[2],active:true}));
+    S.depts.push({id:i+1,name,active:true});const seats=[];posts.forEach((p,k)=>{const base={dept_id:i+1,machine:p[0],active:true},a={...base,id:i*10+k*2+1,sort:i*10+k*2+1,name:'Operator',need_d:Math.min(1,p[1]),need_n:Math.min(1,p[2])},b={...base,id:a.id+1,sort:a.id+1,name:'Helpers',need_d:p[1]-a.need_d,need_n:p[2]-a.need_n};S.posts.push(a,b);for(const x of [a,b])for(const s of ['D','N'])for(let c=s==='D'?x.need_d:x.need_n;c>0;c--)seats.push([s,x.id]);});
     const nd=posts.reduce((a,p)=>a+p[1],0),nn=posts.reduce((a,p)=>a+p[2],0);
     for(let k=0;k<count;k++){
       n++;const shift=k<Math.round(count*nd/(nd+nn))?'D':'N',e={id:n,code:'E'+n,name:A[(n*7)%25]+' '+B[(n*5)%12],dept_id:i+1,designation:k<2?'Supervisor':k%3?'Helper':'Operator',phone:'',shift,weekly_off:0,joined:null,left_on:null,active:true};
-      S.emps.push(e);if(n%17)S.rates.push({id:n,emp_id:n,eff_from:HR.addDays(today,-90),kind:k%4?'month':'ot',amount:k%4?pick([13000,14500,16000,18000]):pick([90,110,120])});
+      S.emps.push(e);const at=seats.findIndex(x=>x[0]===shift);if(at>=0)S.seats.push({emp_id:n,day:HR.addDays(today,-60),post_id:seats.splice(at,1)[0][1]});if(n%17)S.rates.push({id:n,emp_id:n,eff_from:HR.addDays(today,-90),kind:k%4?'month':'ot',amount:k%4?pick([13000,14500,16000,18000]):pick([90,110,120])});
       for(let d=-48;d<=0;d++){
         const day=HR.addDays(today,d);if(HR.weekday(day)===0&&rnd()>.06)continue;if(rnd()<.085)continue;
         const base=HR.dayNo(day)*1440,late=Math.round(rnd()*rnd()*30)-12,over=rnd()<otp?60+Math.round(rnd()*4)*30:Math.round(rnd()*14);

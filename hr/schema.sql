@@ -8,6 +8,9 @@ create table if not exists hr_emp(id bigint generated always as identity primary
   joined date, left_on date, active boolean not null default true);
 create table if not exists hr_post(id bigint generated always as identity primary key, dept_id bigint not null references hr_dept, name text not null,
   need_d int not null default 0 check(need_d between 0 and 999), need_n int not null default 0 check(need_n between 0 and 999), active boolean not null default true);
+-- A position belongs to a machine or section, for example JF Machine: Feeding. sort is its place on the duty roster.
+alter table hr_post add column if not exists machine text not null default '';
+alter table hr_post add column if not exists sort int not null default 0;
 create table if not exists hr_punch(emp_id bigint not null references hr_emp, at timestamp not null, dir text not null default '' check(dir in('','I','O')), primary key(emp_id,at));
 create index if not exists hr_punch_at on hr_punch(at);
 create table if not exists hr_att(emp_id bigint not null references hr_emp, day date not null, status text not null check(status in('P','H','A','L')),
@@ -27,6 +30,8 @@ create table if not exists hr_day(emp_id bigint not null references hr_emp, day 
 create index if not exists hr_day_day on hr_day(day);
 -- People needed in a department from this day on, until a later row changes it.
 create table if not exists hr_need(dept_id bigint not null references hr_dept, day date not null, need_d int not null check(need_d between 0 and 999), need_n int not null check(need_n between 0 and 999), primary key(dept_id,day));
+-- Where a person works from this day on, until a later row changes it. An empty post_id means not placed.
+create table if not exists hr_seat(emp_id bigint not null references hr_emp, day date not null, post_id bigint references hr_post, primary key(emp_id,day));
 create table if not exists hr_holiday(day date primary key, name text not null default '');
 create table if not exists hr_setting(key text primary key, value jsonb not null);
 create table if not exists hr_pin(role text primary key check(role in('admin','supervisor')), hash text not null);
@@ -35,7 +40,7 @@ create table if not exists hr_fail(at timestamptz not null default now());
 create table if not exists hr_audit(id bigint generated always as identity primary key, at timestamptz not null default now(), role text, op text, p jsonb);
 
 do $$ declare t text; begin
-  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_shift','hr_day','hr_need','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
+  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_shift','hr_day','hr_need','hr_seat','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
     execute format('alter table public.%I enable row level security',t);
     execute format('revoke all on public.%I from anon, authenticated',t);
   end loop; end $$;
@@ -75,6 +80,7 @@ begin
    'punches',(select coalesce(jsonb_agg(jsonb_build_array(emp_id,to_char(at,'YYYY-MM-DD HH24:MI'),dir)),'[]') from hr_punch where at>=p_from and at<p_to+1),
    'att',(select coalesce(jsonb_agg(jsonb_build_object('emp_id',emp_id,'day',day,'status',status,'shift',shift,'in_at',to_char(in_at,'YYYY-MM-DD HH24:MI'),'out_at',to_char(out_at,'YYYY-MM-DD HH24:MI'),'ot_min',ot_min,'note',note,'src',src)),'[]') from hr_att where day between p_from and p_to),
    'needs',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_need x where day<=p_to and day>=coalesce((select max(y.day) from hr_need y where y.dept_id=x.dept_id and y.day<=p_from),p_from)),
+   'seats',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_seat x where day<=p_to and day>=coalesce((select max(y.day) from hr_seat y where y.emp_id=x.emp_id and y.day<=p_from),p_from)),
    'shifts',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_shift x),
    'days',(select coalesce(jsonb_agg(jsonb_build_array(emp_id,day,shift_id)),'[]') from hr_day where day between p_from and p_to),
    'roster',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_roster x where day between p_from and p_to),
@@ -106,10 +112,12 @@ begin
       joined=case when x?'joined' then (x->>'joined')::date else e.joined end,left_on=case when x?'left_on' then (x->>'left_on')::date else e.left_on end,
       active=coalesce((x->>'active')::boolean,e.active) from jsonb_array_elements(p) x where e.code=upper(trim(x->>'code'));
   when 'post' then
-    if p->>'id' is null then insert into hr_post(dept_id,name,need_d,need_n) values((p->>'dept_id')::bigint,trim(p->>'name'),(p->>'need_d')::int,(p->>'need_n')::int);
-    else update hr_post set name=trim(p->>'name'),need_d=(p->>'need_d')::int,need_n=(p->>'need_n')::int,active=coalesce((p->>'active')::boolean,active) where id=(p->>'id')::bigint; end if;
+    if p->>'id' is null then insert into hr_post(dept_id,machine,name,need_d,need_n,sort) values((p->>'dept_id')::bigint,trim(coalesce(p->>'machine','')),trim(p->>'name'),(p->>'need_d')::int,(p->>'need_n')::int,coalesce((p->>'sort')::int,0));
+    else update hr_post set name=trim(p->>'name'),machine=trim(coalesce(p->>'machine',machine)),dept_id=coalesce((p->>'dept_id')::bigint,dept_id),sort=coalesce((p->>'sort')::int,sort),need_d=(p->>'need_d')::int,need_n=(p->>'need_n')::int,active=coalesce((p->>'active')::boolean,active) where id=(p->>'id')::bigint; end if;
   when 'needs' then
     insert into hr_need select (x->>'dept_id')::bigint,(x->>'day')::date,(x->>'need_d')::int,(x->>'need_n')::int from jsonb_array_elements(p) x on conflict(dept_id,day) do update set need_d=excluded.need_d,need_n=excluded.need_n;
+  when 'seats' then
+    insert into hr_seat select (x->>'emp_id')::bigint,(x->>'day')::date,(x->>'post_id')::bigint from jsonb_array_elements(p) x on conflict(emp_id,day) do update set post_id=excluded.post_id;
   when 'punches' then -- [[code,'YYYY-MM-DD HH:MM','I'|'O'|''],...]; sending the same file twice adds nothing
     with ins as (insert into hr_punch as h select distinct on(e.id,(x->>1)::timestamp) e.id,(x->>1)::timestamp,coalesce(x->>2,'') from jsonb_array_elements(p) x join hr_emp e on e.code=upper(trim(x->>0)) order by e.id,(x->>1)::timestamp,coalesce(x->>2,'') desc
       on conflict(emp_id,at) do update set dir=excluded.dir where excluded.dir<>'' and h.dir<>excluded.dir returning (xmax=0) fresh)

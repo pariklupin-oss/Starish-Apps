@@ -80,6 +80,7 @@ class Model{
     this.shifts=new Map((data.shifts||[]).map(x=>[x.id,ownShift(x)]));this.shiftName=new Map((data.shifts||[]).map(x=>[x.id,x]));
     this.dsh=group((data.days||[]).slice().sort((a,b)=>a[1]<b[1]?-1:1),r=>r[0]);this.last=new Map();
     this.needs=group((data.needs||[]).slice().sort((a,b)=>a.day<b.day?-1:1),r=>r.dept_id);
+    this.post=new Map(data.posts.map(p=>[p.id,p]));this.seats=group((data.seats||[]).slice().sort((a,b)=>a.day<b.day?-1:1),r=>r.emp_id);
     this.ses=new Map();this.has=new Set();this.cache=new Map();
     const pun=group(data.punches,r=>r[0]);
     for(const [id,rows] of pun){
@@ -102,8 +103,14 @@ class Model{
   plan(e,day){
     const r=this.ros.get(e.id+'|'+day);if(r)return r;
     if(this.hol.has(day)||e.weekly_off===weekday(day))return 'O';
-    let l=null;for(const s of this.last.get(e.id)||[])if(s.day<day&&dayNo(day)-dayNo(s.day)<=7)l=s;
-    return l?l.shift:this.own(e,day)?.cls||e.shift||'D';
+    return this.usual(e,day);
+  }
+  usual(e,day){let l=null;for(const s of this.last.get(e.id)||[])if(s.day<day&&dayNo(day)-dayNo(s.day)<=7)l=s;return l?l.shift:this.own(e,day)?.cls||e.shift||'D';}
+  // The machine position a person works at. It stays in force until changed; a later transfer to another department suspends it.
+  seatRow(e,day){let x=null;for(const r of this.seats.get(e.id)||[])if(r.day<=day)x=r;return x;}
+  seat(e,day){
+    const r=this.seatRow(e,day),p=r&&this.post.get(r.post_id),m=this.moveOn(e,day);
+    return !p||!p.active||m&&m.day_from>=r.day&&m.to_dept!==p.dept_id?null:p;
   }
   moveOn(e,day){let x=null;for(const m of this.mov.get(e.id)||[])if(m.day_from<=day&&(!m.day_to||day<=m.day_to))x=m;return x;}
   deptOn(e,day){const m=this.moveOn(e,day);return m?m.to_dept:e.dept_id;}
@@ -113,7 +120,7 @@ class Model{
   at(e,day){
     const k=e.id+'|'+day;let v=this.cache.get(k);if(v)return v;
     const c=this.cfg,plan=this.plan(e,day),m=this.att.get(k),s=this.ses.get(k);
-    v={e,day,plan,shift:plan==='O'?(this.own(e,day)?.cls||e.shift||'D'):plan,dept:this.deptOn(e,day),st:'',in:null,out:null,work:0,ot:0,note:'',manual:!!m&&m.src!=='file'};
+    v={e,day,plan,shift:plan==='O'?this.usual(e,day):plan,dept:this.deptOn(e,day),st:'',in:null,out:null,work:0,ot:0,note:'',manual:!!m&&m.src!=='file'};
     const off=plan==='O'||!!m&&m.status==='O';
     if(m&&!(m.src==='file'&&s)){
       v.st=m.status;if(m.shift)v.shift=m.shift;v.note=m.note||'';

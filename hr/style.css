@@ -57,10 +57,13 @@ dialog h2{margin:0 0 12px}.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#17223b;color:#fff;border:1px solid #ffffff40;border-radius:10px;padding:11px 18px;max-width:calc(100vw - 32px);opacity:0;pointer-events:none;z-index:20}#toast.on{opacity:1}#toast.err{background:#a3221a}
 .login{max-width:380px;margin:12vh auto;display:grid;gap:14px}
 .wait{padding:40px 0;color:var(--mute)}
+.mach h2 small{margin-left:8px;font-weight:400}.crew{table-layout:fixed}.crew th:nth-child(1){width:23%}.crew th:last-child{width:112px}.crew td{vertical-align:top}.crew td:first-child{font-weight:600}
+.who{display:block;padding:2px 0}.who small{display:inline}.who.away{color:var(--mute)}.who.away b{color:var(--bad);font-size:14px}
 @media(max-width:1000px){#top{flex-wrap:wrap}nav{order:3;flex-basis:100%}#out{margin-left:auto}}
 @media(max-width:640px){h1{font-size:26px}.bar h1{flex-basis:100%}.figs{grid-template-columns:repeat(3,1fr)}.figs>*{padding:12px}.figs b{font-size:clamp(19px,6vw,28px)}
 .dept{grid-template-columns:1fr auto}.dept .track{grid-column:1/-1;grid-row:2}
 .need{grid-template-columns:1fr auto}.need .two{grid-column:1/-1;grid-row:2}
 .stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;align-items:center;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);font-size:14px;text-align:left}.stack td:first-child{font-weight:600;text-align:left}.stack td:first-child::before{content:none}.stack td:empty{display:none}
 .ros td:first-child,.ros th:first-child{position:sticky;left:0;background:var(--bg);min-width:105px}}
-@media print{#top,#demo,.bar button,.bar .seg,.noprint,#toast{display:none!important}main{max-width:none;padding:0}.cell{border:1px solid #888;background:#fff!important;color:#000!important}body{font-size:12px}}
+@media(max-width:640px){.crew td{align-items:flex-start}.crew td:nth-child(3){border-top:0}}
+@media print{.mach{break-inside:avoid}.mach h2{margin:12px 0 4px}.crew td,.crew th{padding:3px 6px}.crew th:last-child{display:none}.stick,select{display:none!important}#top,#demo,.bar button,.bar .seg,.noprint,#toast{display:none!important}main{max-width:none;padding:0}.cell{border:1px solid #888;background:#fff!important;color:#000!important}body{font-size:12px}}

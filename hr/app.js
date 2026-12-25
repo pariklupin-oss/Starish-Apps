@@ -8,7 +8,7 @@ const SH={D:'Day',N:'Night',O:'Off'},ST={P:'Present',H:'Half day',A:'Absent',L:'
 const PAGES=[['aaj','Today'],['hazri','Attendance'],['departments','Departments'],['needed','Staff needed'],['transfer','Staff transfer'],['roster','Duty roster'],['overtime','Overtime'],['manpower','Manpower'],['staff','Staff'],['setup','Setup']];
 const today=()=>fromMin(HR.plantNow()).slice(0,10);
 const monday=d=>addDays(d,-((weekday(d)+6)%7)),monthEnd=m=>addDays(m+'-01',+new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).getUTCDate()-1);
-const V={page:'aaj',day:today(),shift:'',dept:'',find:'',st:'',week:monday(today()),rdept:'',edits:{},month:today().slice(0,7),odept:'',from:addDays(today(),-29),to:today(),off:false};
+const V={page:'aaj',day:today(),shift:'',dept:'',find:'',st:'',week:monday(today()),rview:'machine',mach:'',rdept:'',edits:{},month:today().slice(0,7),odept:'',from:addDays(today(),-29),to:today(),off:false};
 let M=null,win=null,busy=false;
 
 // ---- loading ----
@@ -19,7 +19,7 @@ async function ensure(a,b){
   const span=HR.dayNo(t)-HR.dayNo(f)>185?[a,b]:[f,t];
   M=new HR.Model(await Store.load(addDays(span[0],-9),addDays(span[1],2)),HR.plantNow());win=span;
 }
-const need=()=>V.page==='roster'?[addDays(V.week,-7),addDays(V.week,6)]:V.page==='overtime'?[V.month+'-01',monthEnd(V.month)]:V.page==='manpower'?[V.from,V.to]:[V.day<today()?V.day:today(),V.day>today()?V.day:today()];
+const need=()=>V.page==='roster'&&V.rview==='week'?[addDays(V.week,-7),addDays(V.week,6)]:V.page==='overtime'?[V.month+'-01',monthEnd(V.month)]:V.page==='manpower'?[V.from,V.to]:[V.day<today()?V.day:today(),V.day>today()?V.day:today()];
 async function show(){
   $('#demo').hidden=!Store.demo;
   if(!Store.signedIn)return login();
@@ -53,7 +53,6 @@ const seg=(key,list)=>`<div class="seg" role="group">${list.map(([k,n])=>`<butto
 const dayPick=()=>`<button class="line" data-do="day" data-n="-1" aria-label="Previous day">‹</button><input type="date" id="f-day" data-bind="day" value="${V.day}" aria-label="Date"><button class="line" data-do="day" data-n="1" aria-label="Next day">›</button>`;
 const shifts=()=>seg('shift',[['','Both shifts'],['D','Day'],['N','Night']]);
 const tag=v=>`<span class="tag ${v.st}">${ST[v.st]}</span>`;
-const people=(l,f)=>l.map(f).join('');
 const hit=e=>{const q=V.find.trim().toLowerCase();return !q||(e.name+' '+e.code+' '+e.designation).toLowerCase().includes(q);};
 const empty=(t,b)=>`<div class="note"><p>${t}</p>${b||''}</div>`;
 const first=()=>empty('There is no staff in the portal yet. Upload the PagarBook Excel or CSV report, or a staff list. Departments and names are created for you.','<button data-do="import">Upload staff or attendance file</button> <button class="line" data-do="emp">Add one person by hand</button>');
@@ -111,13 +110,14 @@ transfer(){
   ${old.length?`<h2>Past and permanent transfers</h2>${tb(old)}`:''}`;
 },
 roster(){
+  if(V.rview==='machine')return byMachine();
   const ds=range(V.week,addDays(V.week,6)),d=+V.rdept||depts()[0]?.id;
   if(!d)return `<div class="bar"><h1>Duty roster</h1></div>${first()}`;V.rdept=String(d);
   const es=M.staff(ds[6]).filter(e=>ds.some(x=>M.deptOn(e,x)===d)),get=(e,x)=>V.edits[e.id+'|'+x]||M.plan(e,x),n=Object.keys(V.edits).length;
   const cnt=(x,s)=>es.filter(e=>M.deptOn(e,x)===d&&get(e,x)===s&&M.att.get(e.id+'|'+x)?.status!=='L').length;
   const foot=(s,nm)=>`<tr><th>${nm} on duty</th>${ds.map(x=>{const c=cnt(x,s),w=M.need(d,s,x);return `<td class="${w&&c<w&&c+cnt(x,s==='D'?'N':'D')>0?'bad':''}">${c}${w?` <small>of ${w} needed</small>`:''}</td>`;}).join('')}</tr>`;
   return `<div class="bar"><h1>Duty roster <small>${esc(dname(d))}, ${dm(ds[0])} to ${dm(ds[6])}</small></h1><select id="f-rdept" data-bind="rdept" aria-label="Department">${dopt(d)}</select><button class="line" data-do="week" data-n="-7" aria-label="Previous week">‹</button><button class="line" data-do="week" data-n="0">This week</button><button class="line" data-do="week" data-n="7" aria-label="Next week">›</button></div>
-  <div class="bar"><button class="line" data-do="rfill" data-v="copy">Copy last week</button><button class="line" data-do="rfill" data-v="swap">Swap day and night</button>${Store.demo?'':'<button class="line" data-do="print">Print</button>'}${n?`<button data-do="rsave">Save (${n} changes)</button><button class="line" data-do="rcancel">Discard changes</button>`:''}</div>
+  <div class="bar"><button class="line" data-do="rfill" data-v="copy">Copy last week</button><button class="line" data-do="rfill" data-v="swap">Swap day and night</button>${Store.demo?'':'<button class="line" data-do="print">Print</button>'}${rosterTabs()}${n?`<button data-do="rsave">Save (${n} changes)</button><button class="line" data-do="rcancel">Discard changes</button>`:''}</div>
   <p class="small noprint">Tap a box to choose Day, Night or Off, then save.</p>
   ${es.length?`<div class="scroll"><table class="ros"><thead><tr><th>Staff</th>${ds.map(x=>`<th${x===M.today?' class="good"':''}>${WD[weekday(x)]}<br>${dm(x)}</th>`).join('')}</tr></thead><tbody>${es.map(e=>`<tr><td>${esc(e.name)}<small>${esc(e.code)}</small></td>${ds.map(x=>{const k=e.id+'|'+x,p=get(e,x);if(M.deptOn(e,x)!==d)return '<td><small>other dept.</small></td>';return `<td><button class="cell ${p}${V.edits[k]?' new':''}" data-do="rcell" data-k="${k}" aria-label="${esc(e.name)}, ${dm(x)}, ${SH[p]}">${p==='O'?'Off':SH[p]}</button>${M.att.get(k)?.status==='L'?'<small>Leave</small>':''}</td>`;}).join('')}</tr>`).join('')}</tbody><tfoot>${foot('D','Day')}${foot('N','Night')}</tfoot></table></div>`:empty('This department has no staff yet.','<button data-do="allot" data-id="'+d+'">Assign staff</button>')}`;
 },
@@ -141,8 +141,7 @@ manpower(){
   <p>${A.spare>A.hire?`${A.spare-A.hire} staff would still be extra. Pause new hiring, and use them to cover leave or for new work.`:A.hire>A.spare?`Even after using the extra staff, the plant would be short of ${A.hire-A.spare}. That many need to be hired.`:''}${adm&&A.save?` Estimated saving: ${rs(A.save)} per month, if the moved staff replace that overtime.`:''}</p>
   <h2>Full details</h2><div class="scroll"><table><thead><tr><th>Department<th class="r">Day needed (avg)<th class="r">Day present (avg)<th class="r">Night needed (avg)<th class="r">Night present (avg)<th class="r">On roll for busiest day<th class="r">Attendance<th class="r">Overtime per month</tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.name)}<td class="r">${+r.needD.toFixed(1)}<td class="r ${r.avgD<r.needD-.5?'bad':''}">${r.avgD.toFixed(1)}<td class="r">${+r.needN.toFixed(1)}<td class="r ${r.avgN<r.needN-.5?'bad':''}">${r.avgN.toFixed(1)}<td class="r">${r.wantPeak??''}<td class="r">${r.attend==null?'':Math.round(r.attend*100)+'%'}<td class="r">${hr(Math.round(r.otMonth)*60)}</tr>`).join('')}</tbody></table></div>`:empty(!A.days?'No attendance found for these dates. This analysis appears once PagarBook reports are uploaded.':'Enter the people needed by day and by night on the Staff needed page. The real requirement is worked out from that.','<a class="btn" href="#needed">Enter staff needed</a>')}
   ${A.missing.length&&rows.length?`<div class="note">These departments are left out because their requirement is not entered: ${A.missing.map(esc).join(', ')}</div>`:''}
-  <div class="bar" style="margin-top:34px"><h2 style="margin:0 auto 0 0">Standard numbers by machine (optional)</h2><button class="line" data-do="post">Add machine or job</button></div><p class="small">Used only for departments that have no entry on the Staff needed page.</p>
-  ${M.d.posts.some(p=>p.active)?`<table class="stack"><thead><tr><th>Machine or job<th>Department<th class="r">People by day<th class="r">People by night<th></tr></thead><tbody>${M.d.posts.filter(p=>p.active).map(p=>`<tr><td>${esc(p.name)}<td>${esc(dname(p.dept_id))}<td class="r">${p.need_d}<td class="r">${p.need_n}<td><button class="line" data-do="post" data-id="${p.id}">Edit</button></tr>`).join('')}</tbody></table>`:''}`;
+  <p class="small">A department with no entry on the <a href="#needed">Staff needed</a> page uses the numbers set for its machine positions in the <a href="#roster">Duty roster</a>.</p>`;
 },
 staff(){
   const l=M.d.emps.filter(e=>(V.off||e.active)&&hit(e)&&(!V.dept||String(M.deptOn(e,M.today)??'none')===V.dept));
@@ -160,6 +159,26 @@ setup(){
   ${M.d.holidays.map(x=>`<p>${full(x.day)} ${esc(x.name)} <button class="link" data-do="holDel" data-day="${x.day}">Remove</button></p>`).join('')}
   ${Store.demo?'':`<h2>Change PIN</h2><form class="form" data-form="pin"><label>Whose PIN<select id="p-role" name="role"><option value="admin">Admin (sees rates and amounts)</option><option value="supervisor">Supervisor (does not see rates)</option></select></label><label>New PIN (at least 6 characters)<input id="p-pin" name="pin" type="password" minlength="6" autocomplete="new-password" required></label><button>Change PIN</button></form>`}`;
 }};
+
+const rosterTabs=()=>seg('rview',[['machine','By machine'],['week','By week']]);
+const posts=()=>M.d.posts.filter(p=>p.active).sort((a,b)=>a.sort-b.sort||a.id-b.id),mname=p=>p.machine||dname(p.dept_id);
+const seatText=p=>p?mname(p)+': '+p.name:'';
+// Who works at which part of each machine, by day and by night.
+function byMachine(){
+  const day=V.day,ps=posts(),names=[...new Set(ps.map(mname))],AWAY={A:'absent',L:'leave',O:'off'};if(!names.includes(V.mach))V.mach='';
+  const at=new Map(),used=new Set(ps.map(p=>p.dept_id)),rest=[];
+  for(const e of M.staff(day)){const p=M.seat(e,day),v=M.at(e,day);if(p)(at.get(p.id)||at.set(p.id,[]).get(p.id)).push(v);else if(used.has(v.dept))rest.push(v);}
+  const who=v=>`<span class="who${AWAY[v.st]?' away':''}">${esc(v.e.name)} <small>${esc([v.e.code,v.e.designation].filter(Boolean).join(', '))}</small>${AWAY[v.st]?` <b>${AWAY[v.st]}</b>`:''}</span>`;
+  const cell=(p,s)=>{const l=(at.get(p.id)||[]).filter(v=>v.shift===s),n=s==='D'?p.need_d:p.need_n,gap=n-l.filter(v=>!AWAY[v.st]).length;
+    return `<td><div>${l.map(who).join('')}${n&&gap>0?`<span class="bad">${gap} more needed</span>`:''}${!n&&!l.length?'<span class="mute">Not running</span>':''}</div>`;};
+  const shown=names.filter(n=>!V.mach||n===V.mach);
+  return `<div class="bar"><h1>Duty roster <small>${full(day)}</small></h1>${dayPick()}${rosterTabs()}</div>
+  <div class="bar"><select id="f-mach" data-bind="mach" aria-label="Machine">${opt(names.map(n=>[n,n]),V.mach,'All machines')}</select>${Store.demo?'':'<button class="line" data-do="print">Print</button>'}<button class="line" data-do="post">Add machine or position</button></div>
+  <p class="small noprint">Tap Change to choose who works at a position. It stays the same on the following days until you change it. Day or Night comes from attendance and the By week roster.</p>
+  ${ps.length?shown.map(n=>{const l=ps.filter(p=>mname(p)===n),c=s=>l.reduce((a,p)=>a+(at.get(p.id)||[]).filter(v=>v.shift===s&&!AWAY[v.st]).length,0),w=k=>l.reduce((a,p)=>a+p[k],0);
+    return `<section class="mach"><h2>${esc(n)} <small>Day ${c('D')} of ${w('need_d')}, Night ${c('N')} of ${w('need_n')}</small></h2><table class="stack crew"><thead><tr><th>Position<th>Day<th>Night<th></tr></thead><tbody>${l.map(p=>`<tr><td>${esc(p.name)}${cell(p,'D')}${cell(p,'N')}<td class="noprint"><button class="line" data-do="seat" data-id="${p.id}" aria-label="Change ${esc(n)}, ${esc(p.name)}">Change</button></tr>`).join('')}</tbody></table></section>`;}).join(''):empty('No machine has been added yet. Add each machine and its positions, then choose who works there.','<button data-do="post">Add machine or position</button>')}
+  ${rest.length&&!V.mach?`<h2>Not placed on any machine</h2><p>${rest.map(v=>`${esc(v.e.name)} <small>${esc(v.e.code)}, ${esc(dname(v.dept))}, ${SH[v.shift]}</small>`).join('; ')}</p>`:''}`;
+}
 
 // ---- dialogs ----
 function dialog(title,body,form,btn){const d=$('#dlg');d.innerHTML=`<form data-form="${form||''}"><h2>${esc(title)}</h2>${body}<div class="acts">${btn?`<button>${btn}</button>`:''}<button type="button" class="line" data-do="close">${btn?'Cancel':'Close'}</button></div></form>`;label();if(!d.open)d.showModal();}
@@ -191,7 +210,13 @@ const DO={
   otcsv(){const l=M.ot(V.month+'-01',monthEnd(V.month),V.odept?+V.odept:null),a=isAdmin(),q=x=>{x=String(x);if(/^[=+\-@]/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"';},rows=[['Code','Name','Department','Date','Shift','IN','OUT','Overtime hours',...(a?['Rate','Amount']:[])]];for(const r of l)for(const {v,amount} of r.days)rows.push([r.e.code,r.e.name,dname(v.dept),v.day,SH[v.shift],clock(v.in),clock(v.out),(v.ot/60).toFixed(2),...(a?[M.otRate(r.e,v.day)??'',amount==null?'':amount.toFixed(2)]:[])]);const u=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv'}));Object.assign(document.createElement('a'),{href:u,download:'overtime-'+V.month+'.csv'}).click();setTimeout(()=>URL.revokeObjectURL(u),5000);},
   rate(d){const e=M.emp.get(+d.id),l=(M.rat.get(e.id)||[]).slice().reverse();dialog('Overtime rate: '+e.name,`<input type="hidden" name="emp" value="${e.id}">${pay(l[0],l.length?M.today:M.today.slice(0,8)+'01')}${l.length?`<h3>Rate history</h3>${l.map(r=>`<p class="small">From ${full(r.eff_from)}: ₹${esc(r.amount)} ${{ot:'per hour',day:'per day',month:'per month'}[r.kind]}</p>`).join('')}`:''}`,'rates','Save');},
   rates(){const l=M.staff(M.today).filter(e=>!V.odept||M.deptOn(e,M.today)===+V.odept).sort((a,b)=>(M.otRate(a,M.today)!=null)-(M.otRate(b,M.today)!=null));dialog('Set rate for several staff',`${pay(null,M.today.slice(0,8)+'01')}<label class="chk"><input type="checkbox" id="d-all">Select everyone shown below</label>${pickList(l,e=>{const q=M.otRate(e,M.today);return q==null?'no rate':'₹'+q+' per hour';})}`,'rates','Save');},
-  post(d){const p=M.d.posts.find(x=>x.id===+d.id);dialog(p?'Edit requirement':'Add machine or job',`<input type="hidden" name="id" value="${p?.id??''}"><div class="form"><label>Machine or job name<input id="n-name" name="name" required value="${esc(p?.name)}"></label><label>Department<select id="n-dept" name="dept" required>${dopt(p?.dept_id||'','Choose')}</select></label><label>People needed by day<input id="n-d" name="d" type="number" min="0" max="999" required value="${p?.need_d??0}"></label><label>People needed by night<input id="n-n" name="n" type="number" min="0" max="999" required value="${p?.need_n??0}"></label></div>${p?'<label class="chk"><input type="checkbox" name="close">This machine or job is closed</label>':''}`,'post','Save');},
+  post(d){const p=M.post.get(+d.id),ps=posts();dialog(p?'Edit position':'Add machine or position',`<input type="hidden" name="id" value="${p?.id??''}"><div class="form"><label>Machine or section<input id="n-mach" name="machine" list="n-list" required value="${esc(p?mname(p):V.mach)}"></label><label>Position<input id="n-name" name="name" required value="${esc(p?.name)}" placeholder="For example, Feeding"></label><label>Department<select id="n-dept" name="dept" required>${dopt(p?.dept_id||ps.find(x=>mname(x)===V.mach)?.dept_id||'','Choose')}</select></label><label>People needed by day<input id="n-d" name="d" type="number" min="0" max="999" required value="${p?.need_d??1}"></label><label>People needed by night<input id="n-n" name="n" type="number" min="0" max="999" required value="${p?.need_n??1}"></label></div><datalist id="n-list">${[...new Set(ps.map(mname))].map(n=>`<option value="${esc(n)}">`).join('')}</datalist>${p?'<label class="chk"><input type="checkbox" name="close">Remove this position from the roster</label>':''}`,'post','Save');},
+  seat(d){
+    const p=M.post.get(+d.id),here=e=>M.seat(e,V.day)?.id===p.id,own=e=>M.deptOn(e,V.day)===p.dept_id;
+    const l=M.staff(V.day).sort((a,b)=>here(b)-here(a)||own(b)-own(a)||!!M.seat(a,V.day)-!!M.seat(b,V.day));
+    dialog(seatText(p),`<p class="small">Needed: ${p.need_d} by day, ${p.need_n} by night. <button type="button" class="link" data-do="post" data-id="${p.id}">Edit position</button></p><input type="hidden" name="post" value="${p.id}">${pickList(l,e=>{const s=M.seat(e,V.day);return SH[M.at(e,V.day).shift]+', '+esc(s?s.id===p.id?'works here':'now at '+seatText(s):own(e)?'not placed':dname(M.deptOn(e,V.day)));})}<label>For how long<select id="s-for" name="for">${opt([['on','From '+dm(V.day)+' onwards'],['one','Only on '+dm(V.day)]],'on')}</select></label>`,'seat','Save');
+    for(const e of l)if(here(e)){const c=$(`#dlg input[value="${e.id}"][name=emp]`);c.checked=c.defaultChecked=true;}
+  },
   emp(d){const e=M.emp.get(+d.id);dialog(e?'Edit staff':'New staff',`<div class="form"><label>Code (PagarBook Staff ID)<input id="w-code" name="code" required value="${esc(e?.code)}"${e?' readonly':''}></label><label>Name<input id="w-name" name="name" required value="${esc(e?.name)}"></label>${e?.dept_id!=null?`<label>Department<input readonly value="${esc(dname(M.deptOn(e,M.today)))}, change it with a transfer"></label>`:`<label>Department<select id="w-dept" name="dept_id">${dopt('','Later')}</select></label>`}<label>Role<input id="w-des" name="designation" value="${esc(e?.designation)}"></label><label>Mobile<input id="w-ph" name="phone" type="tel" value="${esc(e?.phone)}"></label><label>Usual shift<select id="w-sh" name="shift">${opt([['D','Day'],['N','Night']],e?.shift||'D')}</select></label><label>Weekly off<select id="w-off" name="weekly_off">${opt(WD.map((x,i)=>[i,x]),e?e.weekly_off??'':0,'None')}</select></label><label>Joining date<input id="w-join" name="joined" type="date" value="${e?.joined||''}"></label>${e?`<label>Leaving date<input id="w-left" name="left_on" type="date" value="${e.left_on||''}"></label>`:''}</div>${e&&M.ownId(e,M.today)?(x=>`<p class="small">Shift in PagarBook: ${esc(x.name)}, ${x.start_t} to ${x.end_t}</p>`)(M.shiftName.get(M.ownId(e,M.today))):''}`,'emp','Save');},
   holDel(d){save('holiday_del',{day:d.day},'Holiday removed.');},
   import(){imp=null;dialog('Upload PagarBook report',`<p>Choose the Daily Attendance Report downloaded from PagarBook (Excel or CSV). The portal finds the code, name, date and IN/OUT times itself, and you can correct them. You can also upload just a staff list.</p><p class="small">Every morning upload two reports: <b>yesterday's</b> (to bring in OUT times and overtime) and <b>today's</b>. Uploading the same file again does not count anything twice.</p><label>File<input id="i-file" type="file" accept=".xlsx,.xls,.csv,.txt"></label><div id="i-out"></div>`,'import','Upload to portal');$('#dlg button').disabled=true;}
@@ -238,7 +263,19 @@ const FORM={
     save('att',[{emp_id:+f.get('id'),day:f.get('day'),status:f.get('status'),shift:f.get('shift'),in_at:i,out_at:o,ot_min:here?(f.get('ot')===''?null:+f.get('ot')):0,note:f.get('note')}],'Attendance saved.');},
   rates(f){const ids=f.getAll('emp').map(Number);if(!ids.length)return toast('Choose staff first.',true);save('rates',ids.map(emp_id=>({emp_id,eff_from:f.get('eff_from'),kind:f.get('kind'),amount:+f.get('amount')})),'Rate saved for '+ids.length+' staff.');},
   needed(f){const p=depts().map(d=>({dept_id:d.id,day:V.day,need_d:+f.get('D-'+d.id),need_n:+f.get('N-'+d.id)})).filter(x=>x.need_d!==M.need(x.dept_id,'D',V.day)||x.need_n!==M.need(x.dept_id,'N',V.day));if(!p.length)return toast('Nothing has changed.');save('needs',p,p.length+(p.length>1?' departments':' department')+' saved from '+dm(V.day)+'.');},
-  post(f){save('post',{id:+f.get('id')||null,name:f.get('name').trim(),dept_id:+f.get('dept'),need_d:+f.get('d'),need_n:+f.get('n'),active:!f.get('close')},'Requirement saved.');},
+  post(f){
+    const id=+f.get('id')||null,machine=f.get('machine').trim(),l=posts().filter(p=>p.id!==id),same=l.filter(p=>mname(p).toLowerCase()===machine.toLowerCase()),old=M.post.get(id);
+    const sort=old&&mname(old).toLowerCase()===machine.toLowerCase()?old.sort:same.length?same.at(-1).sort:(l.at(-1)?.sort||0)+10;
+    save('post',{id,machine:same.length?mname(same[0]):machine,sort,name:f.get('name').trim(),dept_id:+f.get('dept'),need_d:+f.get('d'),need_n:+f.get('n'),active:!f.get('close')},'Position saved.');},
+  seat(f){
+    const post=+f.get('post'),on=new Set(f.getAll('emp').map(Number)),day=V.day,next=addDays(day,1),rows=[];
+    for(const e of M.staff(day)){
+      const was=M.seat(e,day)?.id===post;if(was===on.has(e.id))continue;
+      rows.push({emp_id:e.id,day,post_id:was?null:post});
+      // For one day only: the next day goes back to what it was, unless that day already has its own entry.
+      if(f.get('for')==='one'&&M.seatRow(e,next)?.day!==next)rows.push({emp_id:e.id,day:next,post_id:M.seatRow(e,day)?.post_id??null});
+    }
+    if(!rows.length)return toast('Nothing has changed.');save('seats',rows,'Duty roster saved.');},
   emp(f){const code=f.get('code').trim().toUpperCase(),old=M.d.emps.find(e=>e.code===code);if(old&&!$('#w-code').readOnly)return toast('This code already belongs to '+old.name+'.',true);const left=f.get('left_on')||null;
     save('emps',[{code,name:f.get('name').trim(),dept_id:+f.get('dept_id')||null,designation:f.get('designation'),phone:f.get('phone'),shift:f.get('shift'),weekly_off:f.get('weekly_off')===''?null:+f.get('weekly_off'),joined:f.get('joined')||null,left_on:left,active:!left||left>today()}],'Staff saved.');},
   settings(f){const p={};for(const [k,v] of f){p[k]=['duty_day','duty_night','half_min'].includes(k)?Math.round(v*60):/start|end/.test(k)?v:+v;}p.off_ot=f.get('off_ot')?1:0;save('settings',p,'Setup saved. All figures now use the new rules.');},
@@ -257,7 +294,7 @@ const FORM={
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-do],[data-set],[data-go],[data-dept]');if(!b)return;const d=b.dataset;
   if(d.do)DO[d.do](d);
-  else if(d.set){V[d.set]=d.v;show();}
+  else if(d.set){if(d.set==='rview'&&Object.keys(V.edits).length)return toast('Save or discard the roster changes first.',true);V[d.set]=d.v;show();}
   else if(d.go!=null){V.st=d.go;V.dept='';V.find='';location.hash='hazri';}
   else if(d.dept){V.dept=d.dept;location.hash='departments';}
 });
