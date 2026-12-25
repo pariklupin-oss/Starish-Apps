@@ -73,6 +73,7 @@ class Model{
     this.emp=new Map(data.emps.map(e=>[e.id,e]));this.dept=new Map(data.depts.map(x=>[x.id,x]));
     const group=(rows,f)=>{const m=new Map();for(const r of rows){const k=f(r);(m.get(k)||m.set(k,[]).get(k)).push(r);}return m;};
     this.ros=new Map(data.roster.map(r=>[r.emp_id+'|'+r.day,r.shift]));
+    this.rosBy=group(data.roster.filter(r=>r.shift!=='O').sort((a,b)=>a.day<b.day?-1:1),r=>r.emp_id);
     this.att=new Map(data.att.map(r=>[r.emp_id+'|'+r.day,r]));
     this.hol=new Map(data.holidays.map(h=>[h.day,h.name]));
     this.mov=group(data.moves.filter(m=>!m.cancelled).sort((a,b)=>a.id-b.id),m=>m.emp_id);
@@ -105,7 +106,12 @@ class Model{
     if(this.hol.has(day)||e.weekly_off===weekday(day))return 'O';
     return this.usual(e,day);
   }
-  usual(e,day){let l=null;for(const s of this.last.get(e.id)||[])if(s.day<day&&dayNo(day)-dayNo(s.day)<=7)l=s;return l?l.shift:this.own(e,day)?.cls||e.shift||'D';}
+  // The latest of: the shift last worked (within a week) and the shift last planned on the roster (within a month).
+  usual(e,day){
+    let l=null;for(const s of this.last.get(e.id)||[])if(s.day<day&&dayNo(day)-dayNo(s.day)<=7)l=s;
+    for(const r of this.rosBy.get(e.id)||[])if(r.day<day&&dayNo(day)-dayNo(r.day)<=31&&(!l||r.day>l.day))l=r;
+    return l?l.shift:this.own(e,day)?.cls||e.shift||'D';
+  }
   // The machine position a person works at. It stays in force until changed; a later transfer to another department suspends it.
   seatRow(e,day){let x=null;for(const r of this.seats.get(e.id)||[])if(r.day<=day)x=r;return x;}
   seat(e,day){

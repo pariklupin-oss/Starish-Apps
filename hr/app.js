@@ -168,9 +168,10 @@ function byMachine(){
   const day=V.day,ps=posts(),names=[...new Set(ps.map(mname))],AWAY={A:'absent',L:'leave',O:'off'};if(!names.includes(V.mach))V.mach='';
   const at=new Map(),used=new Set(ps.map(p=>p.dept_id)),rest=[];
   for(const e of M.staff(day)){const p=M.seat(e,day),v=M.at(e,day);if(p)(at.get(p.id)||at.set(p.id,[]).get(p.id)).push(v);else if(used.has(v.dept))rest.push(v);}
+  const all=M.staff(day),open=all.filter(e=>M.at(e,day).st!=='O').length>=all.length*.3; // on a closed day nobody is missing
   const who=v=>`<span class="who${AWAY[v.st]?' away':''}">${esc(v.e.name)} <small>${esc([v.e.code,v.e.designation].filter(Boolean).join(', '))}</small>${AWAY[v.st]?` <b>${AWAY[v.st]}</b>`:''}</span>`;
   const cell=(p,s)=>{const l=(at.get(p.id)||[]).filter(v=>v.shift===s),n=s==='D'?p.need_d:p.need_n,gap=n-l.filter(v=>!AWAY[v.st]).length;
-    return `<td><div>${l.map(who).join('')}${n&&gap>0?`<span class="bad">${gap} more needed</span>`:''}${!n&&!l.length?'<span class="mute">Not running</span>':''}</div>`;};
+    return `<td><div>${l.map(who).join('')}${open&&n&&gap>0?`<span class="bad">${gap} more needed</span>`:''}${!n&&!l.length?'<span class="mute">Not running</span>':''}</div>`;};
   const shown=names.filter(n=>!V.mach||n===V.mach);
   return `<div class="bar"><h1>Duty roster <small>${full(day)}</small></h1>${dayPick()}${rosterTabs()}</div>
   <div class="bar"><select id="f-mach" data-bind="mach" aria-label="Machine">${opt(names.map(n=>[n,n]),V.mach,'All machines')}</select>${Store.demo?'':'<button class="line" data-do="print">Print</button>'}<button class="line" data-do="post">Add machine or position</button></div>
@@ -214,7 +215,7 @@ const DO={
   seat(d){
     const p=M.post.get(+d.id),here=e=>M.seat(e,V.day)?.id===p.id,own=e=>M.deptOn(e,V.day)===p.dept_id;
     const l=M.staff(V.day).sort((a,b)=>here(b)-here(a)||own(b)-own(a)||!!M.seat(a,V.day)-!!M.seat(b,V.day));
-    dialog(seatText(p),`<p class="small">Needed: ${p.need_d} by day, ${p.need_n} by night. <button type="button" class="link" data-do="post" data-id="${p.id}">Edit position</button></p><input type="hidden" name="post" value="${p.id}">${pickList(l,e=>{const s=M.seat(e,V.day);return SH[M.at(e,V.day).shift]+', '+esc(s?s.id===p.id?'works here':'now at '+seatText(s):own(e)?'not placed':dname(M.deptOn(e,V.day)));})}<label>For how long<select id="s-for" name="for">${opt([['on','From '+dm(V.day)+' onwards'],['one','Only on '+dm(V.day)]],'on')}</select></label>`,'seat','Save');
+    dialog(seatText(p),`<p class="small">Needed: ${p.need_d} by day, ${p.need_n} by night. <button type="button" class="link" data-do="post" data-id="${p.id}">Edit position</button></p><input type="hidden" name="post" value="${p.id}">${pickList(l,e=>{const s=M.seat(e,V.day);const sh=M.at(e,V.day).shift;return (V.day<M.today?SH[sh]+', ':`<span>${SH[sh]}, </span><select name="sh-${e.id}" data-was="${sh}" aria-label="Shift of ${esc(e.name)}">${opt([['D','Day'],['N','Night']],sh)}</select>`)+esc(s?s.id===p.id?'works here':'now at '+seatText(s):own(e)?'not placed':dname(M.deptOn(e,V.day)));})}<label>For how long<select id="s-for" name="for">${opt([['on','From '+dm(V.day)+' onwards'],['one','Only on '+dm(V.day)]],'on')}</select></label><p class="small">This applies to the position and to a changed shift.</p>`,'seat','Save');
     for(const e of l)if(here(e)){const c=$(`#dlg input[value="${e.id}"][name=emp]`);c.checked=c.defaultChecked=true;}
   },
   emp(d){const e=M.emp.get(+d.id);dialog(e?'Edit staff':'New staff',`<div class="form"><label>Code (PagarBook Staff ID)<input id="w-code" name="code" required value="${esc(e?.code)}"${e?' readonly':''}></label><label>Name<input id="w-name" name="name" required value="${esc(e?.name)}"></label>${e?.dept_id!=null?`<label>Department<input readonly value="${esc(dname(M.deptOn(e,M.today)))}, change it with a transfer"></label>`:`<label>Department<select id="w-dept" name="dept_id">${dopt('','Later')}</select></label>`}<label>Role<input id="w-des" name="designation" value="${esc(e?.designation)}"></label><label>Mobile<input id="w-ph" name="phone" type="tel" value="${esc(e?.phone)}"></label><label>Usual shift<select id="w-sh" name="shift">${opt([['D','Day'],['N','Night']],e?.shift||'D')}</select></label><label>Weekly off<select id="w-off" name="weekly_off">${opt(WD.map((x,i)=>[i,x]),e?e.weekly_off??'':0,'None')}</select></label><label>Joining date<input id="w-join" name="joined" type="date" value="${e?.joined||''}"></label>${e?`<label>Leaving date<input id="w-left" name="left_on" type="date" value="${e.left_on||''}"></label>`:''}</div>${e&&M.ownId(e,M.today)?(x=>`<p class="small">Shift in PagarBook: ${esc(x.name)}, ${x.start_t} to ${x.end_t}</p>`)(M.shiftName.get(M.ownId(e,M.today))):''}`,'emp','Save');},
@@ -267,15 +268,29 @@ const FORM={
     const id=+f.get('id')||null,machine=f.get('machine').trim(),l=posts().filter(p=>p.id!==id),same=l.filter(p=>mname(p).toLowerCase()===machine.toLowerCase()),old=M.post.get(id);
     const sort=old&&mname(old).toLowerCase()===machine.toLowerCase()?old.sort:same.length?same.at(-1).sort:(l.at(-1)?.sort||0)+10;
     save('post',{id,machine:same.length?mname(same[0]):machine,sort,name:f.get('name').trim(),dept_id:+f.get('dept'),need_d:+f.get('d'),need_n:+f.get('n'),active:!f.get('close')},'Position saved.');},
-  seat(f){
-    const post=+f.get('post'),on=new Set(f.getAll('emp').map(Number)),day=V.day,next=addDays(day,1),rows=[];
+  async seat(f){
+    const post=+f.get('post'),on=new Set(f.getAll('emp').map(Number)),day=V.day,next=addDays(day,1),one=f.get('for')==='one',seats=[],shifts=[],late=[];
     for(const e of M.staff(day)){
-      const was=M.seat(e,day)?.id===post;if(was===on.has(e.id))continue;
-      rows.push({emp_id:e.id,day,post_id:was?null:post});
-      // For one day only: the next day goes back to what it was, unless that day already has its own entry.
-      if(f.get('for')==='one'&&M.seatRow(e,next)?.day!==next)rows.push({emp_id:e.id,day:next,post_id:M.seatRow(e,day)?.post_id??null});
+      const was=M.seat(e,day)?.id===post,v=M.at(e,day),sh=f.get('sh-'+e.id);
+      if(was!==on.has(e.id)){
+        seats.push({emp_id:e.id,day,post_id:was?null:post});
+        // For one day only: the next day goes back to what it was, unless that day already has its own entry.
+        if(one&&M.seatRow(e,next)?.day!==next)seats.push({emp_id:e.id,day:next,post_id:M.seatRow(e,day)?.post_id??null});
+      }
+      if(!on.has(e.id)||!sh||sh===v.shift)continue;
+      const put=(d,shift)=>shifts.push({emp_id:e.id,day:d,shift}),began=M.ses.has(e.id+'|'+day);
+      if(began&&one)return toast(e.name+' has already worked on '+dm(day)+'. Change the shift from another date.',true);
+      if(began)late.push(e.name);
+      if(one){put(day,sh);const back=range(next,addDays(day,7)).find(d=>M.plan(e,d)!=='O');if(back&&!M.ros.has(e.id+'|'+back))put(back,M.plan(e,back));continue;}
+      // Seven days are written. After that the latest shift carries on by itself, as everywhere in the portal.
+      const from=began?next:day,till=addDays(from,6);
+      for(const d of range(from,till))if(M.plan(e,d)!=='O'||d===day)put(d,sh);
+      for(const k of M.ros.keys()){const [id,d]=k.split('|');if(+id===e.id&&d>till&&M.ros.get(k)!=='O')put(d,sh);}
     }
-    if(!rows.length)return toast('Nothing has changed.');save('seats',rows,'Duty roster saved.');},
+    if(!seats.length&&!shifts.length)return toast('Nothing has changed.');
+    if(shifts.length&&!await save('roster',shifts))return;
+    if(seats.length&&!await save('seats',seats))return;
+    toast(late.length?`Saved. ${late.join(', ')} already worked on ${dm(day)}, so the new shift starts on ${dm(next)}.`:'Duty roster saved.');},
   emp(f){const code=f.get('code').trim().toUpperCase(),old=M.d.emps.find(e=>e.code===code);if(old&&!$('#w-code').readOnly)return toast('This code already belongs to '+old.name+'.',true);const left=f.get('left_on')||null;
     save('emps',[{code,name:f.get('name').trim(),dept_id:+f.get('dept_id')||null,designation:f.get('designation'),phone:f.get('phone'),shift:f.get('shift'),weekly_off:f.get('weekly_off')===''?null:+f.get('weekly_off'),joined:f.get('joined')||null,left_on:left,active:!left||left>today()}],'Staff saved.');},
   settings(f){const p={};for(const [k,v] of f){p[k]=['duty_day','duty_night','half_min'].includes(k)?Math.round(v*60):/start|end/.test(k)?v:+v;}p.off_ot=f.get('off_ot')?1:0;save('settings',p,'Setup saved. All figures now use the new rules.');},
