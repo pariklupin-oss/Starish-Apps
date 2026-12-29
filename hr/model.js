@@ -88,15 +88,22 @@ class Model{
     this.weeks=new Map((data.weeks||[]).map(w=>[w.week,w]));
     this.post=new Map(data.posts.map(p=>[p.id,p]));this.seats=group((data.seats||[]).slice().sort((a,b)=>a.day<b.day?-1:1),r=>r.emp_id);
     this.ses=new Map();this.has=new Set();this.cache=new Map();
+    this.nightDept=new Set();this.nightIn=new Set();this.lastPunch=new Map();
+    const nb=mins(this.cfg.night_start)+this.cfg.wait_min;
     const pun=group(data.punches,r=>r[0]);
     for(const [id,rows] of pun){
       const list=rows.map(r=>({t:toMin(r[1]),dir:r[2]||''})).sort((a,b)=>a.t-b.t);
       const e=this.emp.get(id);if(!e)continue;
+      for(const p of list){
+        // Punches between the evening and the next morning show that a report taken after the night shift began has been uploaded.
+        const d=Math.floor((p.t-nb)/DAY);if(p.t-nb-d*DAY<=870)this.nightIn.add(dayStr(d));
+        const c=dayStr(Math.floor(p.t/DAY));if(!(this.lastPunch.get(c)>p.t))this.lastPunch.set(c,p.t);
+      }
       for(const s of sessions(list,this.cfg,d=>this.plan(e,d),now,d=>this.own(e,d))){
         const k=id+'|'+s.day,o=this.ses.get(k);
         if(o){o.parts.push(s);if(s.in!=null&&(o.in==null||s.in<o.in))o.in=s.in;if(s.out!=null&&(o.out==null||s.out>o.out))o.out=s.out;}
         else this.ses.set(k,{...s,parts:[s]});
-        this.has.add(s.day+s.shift);(this.last.get(id)||this.last.set(id,[]).get(id)).push(s);
+        this.has.add(s.day+s.shift);if(s.shift==='N')this.nightDept.add(this.deptOn(e,s.day));(this.last.get(id)||this.last.set(id,[]).get(id)).push(s);
       }
     }
     for(const r of data.att)if(r.status!=='L'&&r.status!=='O')this.has.add(r.day+(r.shift||'D'));
@@ -107,6 +114,12 @@ class Model{
     const first=[...this.got].sort()[0];if(!first)return [];
     return range(addDays(this.today,-7),addDays(this.today,-1)).filter(d=>d>=first&&!this.got.has(d)&&!this.hol.has(d));
   }
+  // Past working days whose report was taken before the night shift began, so night staff and later OUT times are missing.
+  partial(){
+    return this.nightDept.size?range(addDays(this.today,-7),addDays(this.today,-1)).filter(d=>this.got.has(d)&&!this.closed(d)&&this.lastPunch.has(d)&&this.lastPunch.get(d)<toMin(d+' '+this.cfg.night_start)+this.cfg.wait_min):[];
+  }
+  // Shifts rotate by the week. On the first working day, someone who did not come by day may be on nights now, unless the roster says otherwise.
+  mayRotate(e,day){return this.closed(addDays(day,-1))&&!this.closed(day)&&!this.ros.has(e.id+'|'+day)&&this.nightDept.has(this.deptOn(e,day));}
   employed(e,day){return (!e.joined||e.joined<=day)&&(!e.left_on||day<e.left_on)&&(e.active||(e.left_on&&day<e.left_on));}
   // The shift the attendance app gave this person that day, or the closest day on record.
   ownId(e,day){let x=null;for(const r of this.dsh.get(e.id)||[]){if(r[1]>day&&x)break;x=r;}return x?x[2]:null;}
@@ -158,7 +171,9 @@ class Model{
     else{
       const o=this.own(e,day),b=mins(plan==='N'?c.night_start:c.day_start);
       const start=dayNo(day)*DAY+(o&&o.cls===plan?(plan==='N'?Math.max(o.s,b):o.s):b);
-      v.st=this.now<start+c.wait_min?'W':this.has.has(day+plan)||rest&&this.got.has(plan==='N'?addDays(day,1):day)?'A':'X';
+      const night=this.nightIn.has(day);
+      v.st=this.now<start+c.wait_min?'W':plan==='N'?(night&&(this.has.has(day+plan)||rest)?'A':'X'):this.has.has(day+plan)||rest&&this.got.has(day)?'A':'X';
+      if(v.st==='A'&&plan==='D'&&!night&&this.mayRotate(e,day)){v.turn=true;v.st=this.now<dayNo(day)*DAY+mins(c.night_start)+c.wait_min?'W':'X';}
     }
     v.here=v.st==='P'||v.st==='H';
     this.cache.set(k,v);return v;

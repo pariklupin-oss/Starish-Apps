@@ -62,10 +62,13 @@ const VIEW={
 aaj(){
   const b=M.board(V.day,V.shift),s=k=>b.reduce((a,r)=>a+r[k],0),max=Math.max(1,...b.map(r=>Math.max(r.total,r.need)));
   const isT=V.day===M.today,g=M.gaps(V.day).filter(x=>!V.shift||x.shift===V.shift),short=g.filter(x=>x.gap<0),extra=g.filter(x=>x.gap>0);
+  const turn=M.staff(V.day).filter(e=>M.at(e,V.day).turn).length;
   if(!M.d.emps.length)return `<div class="bar"><h1>Today's attendance</h1></div>${first()}`;
-  return `<div class="bar"><h1>${isT?"Today's attendance":'Attendance'} <small>${full(V.day)}</small></h1>${dayPick()}${shifts()}</div>
+  return `<div class="bar"><h1>${isT?"Today's attendance":'Attendance'} <small>${full(V.day)}</small></h1>${dayPick()}${shifts()}<button data-do="import">Upload PagarBook report</button></div>
+  <p class="small">One PagarBook report has both Day and Night. Upload a day's report again the next morning to bring in its night shift and OUT times.</p>
   <div class="figs"><button data-go="P"><b>${s('P')}</b><span>Present</span></button><button data-go="A" class="${s('A')?'hot':''}"><b>${s('A')}</b><span>Absent</span></button><button data-go="L"><b>${s('L')}</b><span>Leave</span></button><button data-go="O"><b>${s('O')}</b><span>Weekly off</span></button><button data-go="W"><b>${s('W')}</b><span>Shift not started</span></button><button data-go=""><b>${s('total')}</b><span>Total staff</span></button></div>
-  ${s('X')?`<div class="note y">No attendance data yet for ${s('X')} staff on ${full(V.day)}, so they are not counted as absent. <button class="link" data-do="import">Upload PagarBook report</button></div>`:''}
+  ${s('X')?`<div class="note y">No attendance data yet for ${s('X')} staff on ${full(V.day)}, so they are not counted as absent.${M.partial().includes(V.day)?` The report of ${dm(V.day)} was taken before the night shift began. Download the report of ${dm(V.day)} from PagarBook again and upload it.`:''} <button class="link" data-do="import">Upload PagarBook report</button></div>`:''}
+  ${turn&&V.day===M.today?`<div class="note">${turn} staff did not come by day. The week has just started, so they may be on night shift now. They are not counted as absent until the night shift is known. To avoid this, make this week's <a href="#roster">duty roster</a>.</div>`:''}
   ${offNote(V.day)}${isT?missNote():''}
   <h2>By department</h2><div class="key"><span><i style="background:var(--okf)"></i>Present</span><span><i style="background:var(--badf)"></i>Absent</span><span><i style="background:var(--gold)"></i>Leave</span><span><i style="background:var(--rest)"></i>Off, shift not started or no data</span><span><i style="background:var(--ink);width:3px"></i>Staff needed <a href="#needed">Change</a></span></div>
   ${b.map(r=>{const w=n=>n?`width:${n/max*100}%`:'display:none',gap=r.P-r.need,wait=r.W+r.X>0;
@@ -79,7 +82,7 @@ hazri(){
   <div class="bar"><input id="f-find" data-bind="find" type="search" placeholder="Name or code" value="${esc(V.find)}" aria-label="Name or code">
   <select id="f-dept" data-bind="dept" aria-label="Department">${dopt(V.dept,'All departments')}</select><select id="f-st" data-bind="st" aria-label="Status">${opt([...Object.entries(ST),['F','Punch missing']],V.st,'All statuses')}</select>${shifts()}</div>
   <p class="small">${vs.length} staff</p>
-  <table class="stack"><thead><tr><th>Staff<th>Department<th>Shift<th>Status<th>IN<th>OUT<th class="r">Overtime<th></tr></thead><tbody>${vs.map(v=>`<tr><td>${esc(v.e.name)} <small>${esc(v.e.code)}</small><td>${esc(dname(v.dept))}<td>${SH[v.shift]}<td>${tag(v)}${v.manual?' <small>edited by hand</small>':''}${v.flag?`<small class="bad">${v.flag}</small>`:''}<td>${clock(v.in)}<td>${clock(v.out)}<td class="r">${v.ot?hr(v.ot):''}<td><button class="line" data-do="att" data-id="${v.e.id}" data-day="${V.day}">Edit</button></tr>`).join('')}</tbody></table>`;
+  <table class="stack"><thead><tr><th>Staff<th>Department<th>Shift<th>Status<th>IN<th>OUT<th class="r">Overtime<th></tr></thead><tbody>${vs.map(v=>`<tr><td>${esc(v.e.name)} <small>${esc(v.e.code)}</small><td>${esc(dname(v.dept))}<td>${SH[v.shift]}<td>${tag(v)}${v.manual?' <small>edited by hand</small>':''}${v.turn?' <small>may be on night shift</small>':''}${v.flag?`<small class="bad">${v.flag}</small>`:''}<td>${clock(v.in)}<td>${clock(v.out)}<td class="r">${v.ot?hr(v.ot):''}<td><button class="line" data-do="att" data-id="${v.e.id}" data-day="${V.day}">Edit</button></tr>`).join('')}</tbody></table>`;
 },
 departments(){
   const b=M.board(V.day,''),cur=V.dept&&M.dept.get(+V.dept);
@@ -191,7 +194,7 @@ function offNote(day){
   const none=day<=M.today&&M.got.size>0&&!M.got.has(day);
   return `<div class="note noprint${none?' y':''}"><b>${esc(name)}, ${M.hol.has(day)?'holiday':'weekly off day'}.</b> ${none?`No PagarBook report has been uploaded for ${dm(day)}, so the portal does not know yet who came.${here?` ${here} staff are marked present so far.`:''} <button class="link" data-do="import">Upload PagarBook report</button>`:day>M.today?`${plan} staff planned for duty.`:`${here} staff came to work${plan?`, ${plan} were planned`:''}. Everyone else is off, not absent.`}${day>=today()?` <button class="link" data-do="offday" data-day="${day}">Choose who works</button>`:''}</div>`;
 }
-const missNote=()=>{const l=M.missing();return l.length?`<div class="note y">No PagarBook report uploaded for ${l.map(d=>WD[weekday(d)]+' '+dm(d)).join(', ')}. <button class="link" data-do="import">Upload PagarBook report</button></div>`:'';};
+const missNote=()=>{const l=M.missing(),h=M.partial(),n=l=>l.map(d=>WD[weekday(d)]+' '+dm(d)).join(', ');return (h.length?`<div class="note y">The report of ${n(h)} was taken before the night shift began, so night staff and some OUT times are missing. Download it from PagarBook again and upload it. <button class="link" data-do="import">Upload PagarBook report</button></div>`:'')+(l.length?`<div class="note y">No PagarBook report uploaded for ${n(l)}. <button class="link" data-do="import">Upload PagarBook report</button></div>`:'');};
 const fixedNote=w=>`<div class="note noprint"><b>The roster of this week is fixed</b> (${dm(w.on)}, ${w.by==='admin'?'Admin':'Supervisor'}). <button class="link" data-do="weekOpen" data-week="${w.week}">Open for changes</button></div>`;
 const weekName=w=>`${dm(w)} to ${dm(addDays(w,6))} ${addDays(w,6).slice(0,4)}`;
 // First day of the week that can still be planned, or null when the week is over.
