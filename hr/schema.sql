@@ -38,6 +38,11 @@ create table if not exists hr_week(week date primary key check(extract(isodow fr
 create table if not exists hr_change(id bigint generated always as identity primary key, at timestamptz not null default now(), role text not null, emp_id bigint not null references hr_emp, day date not null, days int not null default 0,
   from_post bigint references hr_post, to_post bigint references hr_post, from_shift text, to_shift text, reason text not null check(trim(reason)<>''), note text not null default '');
 create index if not exists hr_change_day on hr_change(day);
+-- Discipline record. Only Admin can read or write it. A saved incident is never changed or deleted: later facts go into notes, a wrong entry is cancelled with a reason.
+create table if not exists hr_incident(id bigint generated always as identity primary key, at timestamptz not null default now(), emp_id bigint not null references hr_emp, day date not null, time_t text not null default '' check(time_t~'^(\d\d:\d\d)?$'),
+  place text not null default '', kind text not null check(trim(kind)<>''), level text not null check(level in('Minor','Serious','Very serious')), detail text not null check(trim(detail)<>''), witness text not null default '',
+  reply text not null default '', action text not null default '', notes jsonb not null default '[]', cancelled text not null default '', cancelled_at timestamptz);
+create index if not exists hr_incident_emp on hr_incident(emp_id,day);
 create table if not exists hr_holiday(day date primary key, name text not null default '');
 create table if not exists hr_setting(key text primary key, value jsonb not null);
 create table if not exists hr_pin(role text primary key check(role in('admin','supervisor')), hash text not null);
@@ -46,7 +51,7 @@ create table if not exists hr_fail(at timestamptz not null default now());
 create table if not exists hr_audit(id bigint generated always as identity primary key, at timestamptz not null default now(), role text, op text, p jsonb);
 
 do $$ declare t text; begin
-  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_shift','hr_day','hr_need','hr_seat','hr_week','hr_change','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
+  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_shift','hr_day','hr_need','hr_seat','hr_week','hr_change','hr_incident','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
     execute format('alter table public.%I enable row level security',t);
     execute format('revoke all on public.%I from anon, authenticated',t);
   end loop; end $$;
@@ -97,7 +102,8 @@ begin
    'moves',(select coalesce(jsonb_agg(to_jsonb(x) order by id),'[]') from hr_move x where not cancelled),
    'holidays',(select coalesce(jsonb_agg(to_jsonb(x) order by day),'[]') from hr_holiday x),
    'settings',(select coalesce(jsonb_object_agg(key,value),'{}') from hr_setting),
-   'rates',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_rate x));
+   'rates',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_rate x))
+   ||case when r='admin' then jsonb_build_object('incidents',(select coalesce(jsonb_agg(to_jsonb(x)-'at'-'cancelled_at'||jsonb_build_object('on',to_char(at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI'),'cancelled_on',to_char(cancelled_at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI')) order by day desc,id desc),'[]') from hr_incident x)) else '{}' end;
 end $$;
 
 create or replace function hr_save(p_token text, p_op text, p jsonb) returns jsonb language plpgsql security definer set search_path to 'public','extensions' as $$
@@ -105,6 +111,7 @@ declare r text:=hr_role(p_token); n int:=0; res jsonb:='{}';
 begin
   if r is null then return jsonb_build_object('error','login'); end if;
   if r<>'admin' and p_op='pin' and p->>'role' is distinct from r then return jsonb_build_object('error','Only Admin can change this PIN.'); end if;
+  if r<>'admin' and p_op like 'incident%' then return jsonb_build_object('error','Unknown op'); end if;
   if p_op in('roster','seats','change') and exists(select 1 from jsonb_array_elements(case when p_op='change' then (p->'rows')||(p->'seats') else p end) x join hr_week w on w.week=date_trunc('week',(x->>'day')::date)::date) then return jsonb_build_object('error','The roster of this week is fixed. Open it for changes first.'); end if;
   case p_op
   when 'dept' then
@@ -170,6 +177,16 @@ begin
     insert into hr_setting select key,value from jsonb_each(p) on conflict(key) do update set value=excluded.value;
   when 'holiday' then insert into hr_holiday values((p->>'day')::date,coalesce(p->>'name','')) on conflict(day) do update set name=excluded.name;
   when 'holiday_del' then delete from hr_holiday where day=(p->>'day')::date;
+  when 'incident' then
+    if (p->>'day')::date>(now() at time zone 'Asia/Kolkata')::date then return jsonb_build_object('error','The date of the incident is in the future.'); end if;
+    insert into hr_incident(emp_id,day,time_t,place,kind,level,detail,witness,reply,action) values((p->>'emp_id')::bigint,(p->>'day')::date,coalesce(p->>'time_t',''),coalesce(p->>'place',''),p->>'kind',p->>'level',p->>'detail',coalesce(p->>'witness',''),coalesce(p->>'reply',''),coalesce(p->>'action',''));
+  when 'incident_note' then -- {id,kind,text}
+    if trim(coalesce(p->>'kind',''))='' then return jsonb_build_object('error','Choose what you are adding.'); end if;
+    update hr_incident set notes=notes||jsonb_build_object('on',to_char(now() at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI'),'kind',p->>'kind','text',coalesce(p->>'text','')) where id=(p->>'id')::bigint and cancelled='';
+    if not found then return jsonb_build_object('error','This incident was cancelled.'); end if;
+  when 'incident_cancel' then -- {id,reason}
+    if trim(coalesce(p->>'reason',''))='' then return jsonb_build_object('error','Write why it is cancelled.'); end if;
+    update hr_incident set cancelled=trim(p->>'reason'),cancelled_at=now() where id=(p->>'id')::bigint and cancelled='';
   when 'pin' then perform hr_set_pin(p->>'role',p->>'pin');
   else return jsonb_build_object('error','Unknown op'); end case;
   insert into hr_audit(role,op,p) values(r,p_op,case when p_op='pin' then jsonb_build_object('role',p->>'role') when p_op in('punches','days') then jsonb_build_object('rows',jsonb_array_length(p)) when p_op='marks' then p->'rows' when p_op='week_fix' then jsonb_build_object('week',p->'week') else p end);

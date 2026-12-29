@@ -34,6 +34,9 @@ function demo(){
     seats(p){for(const x of p)put(S.seats,a=>a.emp_id===x.emp_id&&a.day===x.day,x);},
     change(p){ops.roster(p.rows);ops.seats(p.seats);for(const x of p.log)S.changes.push({id:++id,role:'admin',on:HR.fromMin(HR.plantNow()),...x});},
     offday(p){ops.roster(p.rows.map(x=>({...x,day:p.day})));},
+    incident(p){S.incidents.unshift({id:++id,on:HR.fromMin(HR.plantNow()),notes:[],cancelled:'',cancelled_on:null,...p});S.incidents.sort((a,b)=>a.day<b.day?1:a.day>b.day?-1:b.id-a.id);},
+    incident_note(p){S.incidents.find(x=>x.id===p.id).notes.push({on:HR.fromMin(HR.plantNow()),kind:p.kind,text:p.text});},
+    incident_cancel(p){Object.assign(S.incidents.find(x=>x.id===p.id),{cancelled:p.reason,cancelled_on:HR.fromMin(HR.plantNow())});},
     week_fix(p){ops.roster(p.rows);ops.seats(p.seats);S.weeks.push({week:p.week,on:today(),by:'admin'});},week_open(p){S.weeks=S.weeks.filter(w=>w.week!==p.week);},
     punches(p){const seen=new Set(S.punches.map(r=>r[0]+r[1]));let added=0;for(const [c,t,d] of p){const e=byCode(c);if(e&&!seen.has(e.id+t)){seen.add(e.id+t);S.punches.push([e.id,t,d]);added++;}}return {added};},
     marks(p){S.att=S.att.filter(a=>!(a.src==='file'&&p.days.includes(a.day)&&p.codes.includes(S.emps.find(e=>e.id===a.emp_id).code)));for(const [c,day,status] of p.rows){const e=byCode(c);if(e&&!S.att.some(a=>a.emp_id===e.id&&a.day===day))S.att.push({emp_id:e.id,day,status,shift:null,in_at:null,out_at:null,ot_min:null,note:'',src:'file'});}},
@@ -55,7 +58,7 @@ function demo(){
 function sample(){
   let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647,pick=a=>a[Math.floor(rnd()*a.length)];
   const now=window.HR.plantNow(),today=HR.fromMin(now).slice(0,10);
-  const S={depts:[],emps:[],posts:[],punches:[],att:[],roster:[],moves:[],rates:[],holidays:[],settings:{},shifts:[],days:[],needs:[],seats:[],weeks:[],changes:[]};
+  const S={depts:[],emps:[],posts:[],punches:[],att:[],roster:[],moves:[],rates:[],holidays:[],settings:{},shifts:[],days:[],needs:[],seats:[],weeks:[],changes:[],incidents:[]};
   const plan=[['Corrugation',26,[['Corrugation line',8,8],['Reel loading',2,2]],.1],['Printing',19,[['Printer 1',5,5],['Printer 2',4,4]],.35],['Punching',10,[['Flat punching',4,2],['Manual punching',2,0]],.1],
     ['Stitching & Pasting',21,[['Auto stitching',3,3],['Folder gluer',3,2],['Manual pasting',2,0]],.08],['Dispatch',8,[['Loading',5,4]],.4],['Quality',6,[['Line checking',2,2]],.1],['Maintenance',6,[['Breakdown team',2,2]],.15],['Store',5,[['RM store',2,1]],.05]];
   const A=['Ramesh','Suresh','Mahesh','Dinesh','Rajesh','Mukul','Anil','Sunil','Vijay','Ajay','Sanjay','Rakesh','Deepak','Pankaj','Manoj','Santosh','Ravi','Kiran','Asha','Sunita','Rekha','Geeta','Arjun','Naresh','Kailash'],B=['Kumar','Sharma','Yadav','Patel','Verma','Singh','Meena','Joshi','Saini','Gupta','Das','Nayak'];
@@ -74,6 +77,8 @@ function sample(){
       }
     }
   });
+  const inc=(id,emp_id,ago,kind,level,detail,reply,action)=>({id,emp_id,day:HR.addDays(today,-ago),on:HR.addDays(today,-ago)+' 19:10',time_t:'11:30',place:'Shop floor',kind,level,detail,witness:'Shift supervisor',reply,action,notes:[],cancelled:'',cancelled_on:null});
+  S.incidents.push(inc(3,112,4,'Safety rule broken','Serious','Opened the machine guard while the machine was running.','Said the board was jammed and the line was waiting.','Written warning'),inc(2,130,16,'Left the work place','Minor','Was away from the machine for 40 minutes without telling anyone.','','Verbal warning'),inc(1,112,33,'Late coming or leaving early','Minor','Came 50 minutes late for the third time in the week.','Said the bus was late.','Verbal warning'));
   const y=HR.addDays(today,-1);S.att.push({emp_id:104,day:today,status:'L',shift:null,in_at:null,out_at:null,ot_min:null,note:'Family wedding'});
   S.moves.push({id:1,emp_id:160,to_dept:2,day_from:y,day_to:HR.addDays(today,2),reason:'Extra printing work',cancelled:false});
   // Workload changes from week to week.

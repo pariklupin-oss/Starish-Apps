@@ -6,9 +6,10 @@ const dm=d=>+d.slice(8)+' '+MON[+d.slice(5,7)-1],full=d=>WD[weekday(d)]+', '+dm(
 const rs=n=>'₹'+Math.round(n).toLocaleString('en-IN'),hr=m=>{m=Math.round(m);return Math.floor(m/60).toLocaleString('en-IN')+' hr'+(m%60?' '+m%60+' min':'');},clock=t=>t==null?'':fromMin(t).slice(11);
 const SH={D:'Day',N:'Night',O:'Off'},ST={P:'Present',H:'Half day',A:'Absent',L:'Leave',O:'Weekly off',W:'Shift not started',X:'No data yet'};
 const PAGES=[['aaj','Today'],['hazri','Attendance'],['departments','Departments'],['needed','Staff needed'],['transfer','Staff transfer'],['roster','Duty roster'],['overtime','Overtime'],['manpower','Manpower'],['staff','Staff'],['setup','Setup']];
+const ADMIN_PAGES=[['discipline','Discipline']];
 const today=()=>fromMin(HR.plantNow()).slice(0,10);
 const monday=d=>addDays(d,-((weekday(d)+6)%7)),monthEnd=m=>addDays(m+'-01',+new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).getUTCDate()-1);
-const V={page:'aaj',day:today(),shift:'',dept:'',find:'',st:'',week:monday(today()),rview:'machine',mach:'',rdept:'',edits:{},month:today().slice(0,7),odept:'',from:addDays(today(),-29),to:today(),off:false};
+const V={page:'aaj',day:today(),shift:'',dept:'',find:'',st:'',week:monday(today()),rview:'machine',mach:'',rdept:'',edits:{},month:today().slice(0,7),odept:'',from:addDays(today(),-29),to:today(),off:false,iemp:'',inc:'',ikind:'',iyear:'',icx:false};
 let M=null,win=null,busy=false;
 
 // ---- loading ----
@@ -24,9 +25,14 @@ async function show(){
   $('#demo').hidden=!Store.demo;
   if(!Store.signedIn)return login();
   $('#top').hidden=false;$('#out').hidden=Store.demo;installBtn();
-  $('#nav').innerHTML=PAGES.map(([k,n])=>`<a href="#${k}"${k===V.page?' aria-current="page"':''}>${n}</a>`).join('');
+  nav();
+  try{if(!win)$('#main').innerHTML='<p class="wait">Loading…</p>';await ensure(...need());if(ADMIN_PAGES.some(x=>x[0]===V.page)&&!isAdmin()){V.page='aaj';history.replaceState(null,'','#aaj');}nav();draw();}catch(e){fail(e);}
+}
+// Pages for Admin only are added once the server has said who is logged in.
+function nav(){
+  const l=PAGES.slice();if(M&&isAdmin())l.splice(-1,0,...ADMIN_PAGES);
+  $('#nav').innerHTML=l.map(([k,n])=>`<a href="#${k}"${k===V.page?' aria-current="page"':''}>${n}</a>`).join('');
   const cur=$('#nav [aria-current]');if(cur)$('#nav').scrollLeft=cur.offsetLeft-$('#nav').offsetLeft-40;
-  try{if(!win)$('#main').innerHTML='<p class="wait">Loading…</p>';await ensure(...need());draw();}catch(e){fail(e);}
 }
 function draw(){
   const y=scrollY,f=document.activeElement,id=f&&f.id,pos=f&&f.selectionStart;
@@ -35,7 +41,7 @@ function draw(){
 }
 function label(){for(const t of document.querySelectorAll('table.stack'))for(const r of t.tBodies[0].rows)[...r.cells].forEach((c,i)=>c.dataset.l=t.rows[0].cells[i]?.textContent||'');}
 function login(){$('#top').hidden=true;$('#main').innerHTML=`<form class="login" data-form="login"><h1>Starish HR Portal</h1><label>PIN<input id="login-pin" name="pin" type="password" autocomplete="current-password" required autofocus></label><button>Login</button></form>`;}
-function fail(e){console.error(e);if(e.login){win=null;$('#dlg').close();login();}else if(!win)$('#main').innerHTML=`<div class="note">${esc(e.message)}</div><button data-do="retry">Try again</button>`;toast(e.message,true);}
+function fail(e){console.error(e);if(e.login){win=null;M=null;$('#dlg').close();login();}else if(!win)$('#main').innerHTML=`<div class="note">${esc(e.message)}</div><button data-do="retry">Try again</button>`;toast(e.message,true);}
 let tt;function toast(s,err){const t=$('#toast');t.textContent=s;t.className='on'+(err?' err':'');clearTimeout(tt);tt=setTimeout(()=>t.className='',err?6000:3000);}
 async function save(op,p,msg){
   if(busy)return false;busy=true;
@@ -156,6 +162,25 @@ staff(){
   <div class="bar"><input id="f-find" data-bind="find" type="search" placeholder="Name or code" value="${esc(V.find)}" aria-label="Name or code"><select id="f-dept" data-bind="dept" aria-label="Department">${dopt(V.dept,'All departments')}<option value="none"${V.dept==='none'?' selected':''}>No department</option></select><label class="chk"><input type="checkbox" id="f-off" data-bind="off"${V.off?' checked':''}>Include staff who left</label></div>
   ${l.length?`<table class="stack"><thead><tr><th>Staff<th>Department<th>Role<th>Shift<th>Weekly off<th class="r">Overtime rate<th></tr></thead><tbody>${l.map(e=>{const q=M.otRate(e,M.today);return `<tr><td>${esc(e.name)} <small>${esc(e.code)}${e.active?'':', left'}</small><td>${esc(dname(M.deptOn(e,M.today)))}<td>${esc(e.designation)}<td>${SH[e.shift]}<td>${e.weekly_off==null?'None':WD[e.weekly_off]}<td class="r"><button class="link" data-do="rate" data-id="${e.id}">${q==null?'Add rate':'₹'+q+' per hour'}</button><td><button class="line" data-do="emp" data-id="${e.id}">Edit</button></tr>`;}).join('')}</tbody></table>`:first()}`;
 },
+discipline(){
+  const all=M.d.incidents||[],E=x=>M.emp.get(x.emp_id),e=V.iemp?M.emp.get(+V.iemp):null,ok=all.filter(x=>!x.cancelled);
+  if(e){
+    const mine=all.filter(x=>x.emp_id===e.id&&(!V.inc||x.id===+V.inc)&&(!x.cancelled||V.icx)),n=k=>mine.filter(x=>!x.cancelled&&x.level===k).length;
+    return `<div class="bar"><h1><span class="co">Starish Autopac </span>${V.inc?'Incident record':'Discipline record'} <small>${esc(e.name)}, ${esc(e.code)}</small></h1><button class="line" data-do="incBack">${V.inc?'All incidents of this person':'Back to the list'}</button>${Store.demo?'':'<button class="line" data-do="print">Print or save PDF</button>'}<button data-do="incident" data-emp="${e.id}">Record incident</button></div>
+    <p>${esc([dname(M.deptOn(e,M.today)),e.designation].filter(Boolean).join(', '))}${V.inc?'':`. ${mine.filter(x=>!x.cancelled).length} incidents: ${n('Very serious')} very serious, ${n('Serious')} serious, ${n('Minor')} minor.`}</p>
+    ${!V.inc&&all.some(x=>x.emp_id===e.id&&x.cancelled)?`<label class="chk noprint"><input type="checkbox" id="f-icx" data-bind="icx"${V.icx?' checked':''}>Show cancelled entries</label>`:''}
+    ${mine.map(x=>`<section class="inc${x.cancelled?' off':''}"><h2>${full(x.day)}${x.time_t?', '+x.time_t:''}: ${esc(x.kind)} <small>${x.level}</small></h2><dl>${[['What happened',x.detail],['Place',x.place],['Witness',x.witness],["Employee's explanation",x.reply],['Action taken',x.action],...x.notes.map(q=>[q.kind,(q.text?q.text+' ':'')+'('+stamp(q.on)+')']),['Recorded on',stamp(x.on)],['Cancelled',x.cancelled&&x.cancelled+' ('+stamp(x.cancelled_on)+')']].filter(r=>r[1]).map(r=>`<dt>${esc(r[0])}<dd>${esc(r[1])}`).join('')}</dl>
+      ${x.cancelled?'':`<div class="acts noprint"><button class="line" data-do="incNote" data-id="${x.id}">Add explanation or action</button>${V.inc?'':`<button class="line" data-do="incOne" data-id="${x.id}" data-emp="${e.id}">Open for printing and signature</button>`}<button class="link" data-do="incCancel" data-id="${x.id}">Cancel this entry</button></div>`}</section>`).join('')||empty('No incident is recorded for this person.')}
+    ${mine.length?'<div id="sign"><span>Employee ____________________</span><span>Witness ____________________</span><span>For the company ____________________</span></div>':''}`;
+  }
+  const l=ok.filter(x=>hit(E(x))&&(!V.dept||String(M.deptOn(E(x),M.today)??'none')===V.dept)&&(!V.ikind||x.kind===V.ikind)&&(!V.iyear||x.day.startsWith(V.iyear))),by=new Map();
+  for(const x of l){const r=by.get(x.emp_id)||by.set(x.emp_id,{e:E(x),n:0,s:0,last:x}).get(x.emp_id);r.n++;if(x.level!=='Minor')r.s++;}
+  return `<div class="bar"><h1>Discipline <small>Only Admin can see this page</small></h1><button data-do="incident">Record incident</button>${ok.length?'<button class="line" data-do="incXlsx">Download Excel</button>':''}</div>
+  ${ok.length?`<div class="bar"><input id="f-find" data-bind="find" type="search" placeholder="Name or code" value="${esc(V.find)}" aria-label="Name or code"><select id="f-dept" data-bind="dept" aria-label="Department">${dopt(V.dept,'All departments')}</select><select id="f-ikind" data-bind="ikind" aria-label="Type of incident">${opt([...new Set(ok.map(x=>x.kind))].map(k=>[k,k]),V.ikind,'All types')}</select><select id="f-iyear" data-bind="iyear" aria-label="Year">${opt([...new Set(ok.map(x=>x.day.slice(0,4)))].map(k=>[k,k]),V.iyear,'All years')}</select></div>
+  ${l.length?`<h2>By person</h2><table class="stack"><thead><tr><th>Staff<th>Department<th class="r">Incidents<th class="r">Serious or very serious<th>Latest<th></tr></thead><tbody>${[...by.values()].sort((a,b)=>b.s-a.s||b.n-a.n).map(r=>`<tr><td>${esc(r.e.name)} <small>${esc(r.e.code)}${r.e.active?'':', left'}</small><td>${esc(dname(M.deptOn(r.e,M.today)))}<td class="r">${r.n}<td class="r">${r.s}<td>${dm(r.last.day)} ${r.last.day.slice(0,4)}<td><button class="line" data-do="incWho" data-emp="${r.e.id}">Full record</button></tr>`).join('')}</tbody></table>
+  <h2>All incidents</h2><table class="stack"><thead><tr><th>Date<th>Staff<th>Type<th>What happened<th>Action taken<th></tr></thead><tbody>${l.map(x=>{const a=[x.action,...x.notes.filter(q=>q.kind==='Action taken').map(q=>q.text)].filter(Boolean).at(-1);return `<tr><td>${dm(x.day)} ${x.day.slice(0,4)}<td>${esc(E(x).name)} <small>${esc(E(x).code)}</small><td>${esc(x.kind)}<small>${x.level}</small><td>${esc(x.detail)}<td>${esc(a||'None yet')}<td><button class="line" data-do="incOne" data-id="${x.id}" data-emp="${x.emp_id}">Open</button></tr>`;}).join('')}</tbody></table>`:'<p>No incident matches this search.</p>'}`
+  :empty('No incident has been recorded yet. Record each one on the day it happens, with what was seen and what the employee said, so that it can be shown at the appraisal.')}`;
+},
 setup(){
   const c=M.cfg,i=(k,l,t,x)=>`<label>${l}<input id="s-${k}" name="${k}" type="${t}" value="${esc(c[k])}" ${x||'min="0" step="any"'} required></label>`,h=(k,l)=>`<label>${l}<input id="s-${k}" name="${k}" type="number" value="${+(c[k]/60).toFixed(2)}" min="1" max="24" step="any" required></label>`;
   return `<div class="bar"><h1>Setup</h1></div><form data-form="settings"><h2>Shift times</h2><div class="form">${i('day_start','Day starts','time',' ')}${i('day_end','Day ends','time',' ')}${i('night_start','Night starts','time',' ')}${i('night_end','Night ends','time',' ')}</div>
@@ -208,6 +233,9 @@ function weekPlan(w){
   }
   return out;
 }
+const KINDS=['Late coming or leaving early','Absent without informing','Left the work place','Sleeping on duty','Did not follow instructions','Fight, threat or abusive language','Safety rule broken','Careless work or damage','Theft or dishonesty','Alcohol, tobacco or drugs','Phone use on duty','Other'];
+const ACTIONS=['Verbal warning','Written warning','Asked for a written explanation','Suspended','Sent home for the day','Other action'];
+const stamp=t=>dm(t.slice(0,10))+' '+t.slice(0,4)+', '+t.slice(11);
 const REASONS=['Absent or on leave','Extra workload','Weekly shift rotation','Machine breakdown or no job','Skill or training','Staff request','Performance or discipline','Roster correction','Other'];
 const why=()=>`<div class="form"><label>Reason for the change<select id="y-reason" name="reason" required>${opt(REASONS.map(r=>[r,r]),'','Choose a reason')}</select></label><label>Details (needed for Other)<input id="y-note" name="note" maxlength="200" placeholder="For example, who is absent"></label></div>`;
 const whyOk=f=>f.get('reason')!=='Other'||f.get('note').trim()?{reason:f.get('reason'),note:f.get('note').trim()}:(toast('Write the details of the reason.',true),null);
@@ -254,7 +282,23 @@ const pay=(r,x)=>`<div class="form"><label>How to set the rate<select id="r-kind
 let imp=null;
 const DO={
   close(){$('#dlg').close();},retry:show,print(){print();},
-  logout(){Store.logout();win=null;login();},
+  logout(){Store.logout();win=null;M=null;Object.assign(V,{iemp:'',inc:'',ikind:'',iyear:'',icx:false});login();},
+  incWho(d){V.iemp=d.emp;V.inc='';draw();scrollTo(0,0);},
+  incOne(d){V.iemp=d.emp;V.inc=d.id;draw();scrollTo(0,0);},
+  incBack(){if(V.inc)V.inc='';else V.iemp='';draw();scrollTo(0,0);},
+  incident(d){
+    const e=d.emp&&M.emp.get(+d.emp),l=M.staff(M.today).slice().sort((a,b)=>a.name.localeCompare(b.name));
+    dialog('Record incident',`${e?`<p><b>${esc(e.name)}</b> ${esc(e.code)}</p><input type="hidden" name="emp" value="${e.id}">`:pickList(l,x=>esc(x.code+', '+dname(M.deptOn(x,M.today)))).replaceAll('type="checkbox"','type="radio"')}
+    <div class="form"><label>Date<input type="date" id="x-day" name="day" value="${today()}" max="${today()}" required></label><label>Time<input type="time" id="x-time" name="time_t"></label><label>Type<select id="x-kind" name="kind" required>${opt(KINDS.map(k=>[k,k]),'','Choose the type')}</select></label><label>How serious<select id="x-level" name="level">${opt(['Minor','Serious','Very serious'].map(k=>[k,k]),'Minor')}</select></label></div>
+    <label>What happened<textarea id="x-detail" name="detail" rows="3" required placeholder="Write only what was seen or can be proved"></textarea></label>
+    <div class="form"><label>Place or machine<input id="x-place" name="place"></label><label>Witness names<input id="x-witness" name="witness"></label></div>
+    <label>Employee's explanation<textarea id="x-reply" name="reply" rows="2" placeholder="What the employee said. It can be added later."></textarea></label>
+    <label>Action taken<select id="x-action" name="action">${opt(ACTIONS.map(k=>[k,k]),'','None yet')}</select></label>
+    <p class="small">A saved incident cannot be changed or deleted. You can add to it later, or cancel it with a reason.</p>`,'incident','Save incident');
+  },
+  incNote(d){dialog('Add to this incident',`<input type="hidden" name="id" value="${d.id}"><label>What are you adding<select id="x-nkind" name="kind">${opt(["Employee's explanation",'Action taken','Employee was told and signed','Employee refused to sign','Other note'].map(k=>[k,k]),'')}</select></label><label>Details<textarea id="x-text" name="text" rows="3"></textarea></label>`,'incNote','Save');},
+  incCancel(d){dialog('Cancel this entry',`<input type="hidden" name="id" value="${d.id}"><p>Use this only for a wrong entry. It leaves the record and the counts, but stays stored with your reason.</p><label>Reason<input id="x-why" name="reason" required></label>`,'incCancel','Cancel entry');},
+  async incXlsx(){try{await xlsx();const s=XLSX.utils.aoa_to_sheet([['Date','Time','Code','Name','Department','Type','How serious','What happened','Place','Witness',"Employee's explanation",'Action taken','Added later','Recorded on'],...M.d.incidents.filter(x=>!x.cancelled).map(x=>{const e=M.emp.get(x.emp_id);return [x.day,x.time_t,e.code,e.name,dname(M.deptOn(e,M.today)),x.kind,x.level,x.detail,x.place,x.witness,x.reply,x.action,x.notes.map(q=>q.on+' '+q.kind+(q.text?': '+q.text:'')).join('\n'),x.on];})]);s['!cols']=[11,7,9,24,18,26,12,50,18,22,40,20,40,17].map(wch=>({wch}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,s,'Discipline');XLSX.writeFile(wb,'discipline-record-'+today()+'.xlsx');}catch(e){fail(e);}},
   day(d){if(dirty())return toast('Save the changed numbers first.',true);V.day=addDays(V.day,+d.n);show();},
   week(d){if(Object.keys(V.edits).length)return toast('Save or discard the roster changes first.',true);V.week=+d.n?addDays(V.week,+d.n):monday(today());show();},
   rcell(d){if(M.fixed(V.week))return toast('The roster of this week is fixed.',true);const cur=V.edits[d.k]||plan(d.k),nx={D:'N',N:'O',O:'D'}[cur];if(nx===plan(d.k))delete V.edits[d.k];else V.edits[d.k]=nx;draw();},
@@ -362,6 +406,12 @@ const FORM={
     const day=f.get('day'),on=new Set(f.getAll('emp').map(Number)),rows=[];
     for(const e of M.staff(day)){const s=on.has(e.id)?f.get('sh-'+e.id):'O';if(s!==M.plan(e,day))rows.push({emp_id:e.id,shift:s});}
     if(!rows.length)return toast('Nothing has changed.');save('offday',{day,rows},on.size+' staff on duty on '+dm(day)+'.');},
+  incident(f){
+    if(!f.get('emp'))return toast('Choose the employee first.',true);if(!f.get('detail').trim())return toast('Write what happened.',true);
+    const emp=+f.get('emp'),p={emp_id:emp};for(const k of ['day','time_t','place','kind','level','detail','witness','reply','action'])p[k]=f.get(k).trim();
+    save('incident',p,'Incident saved for '+M.emp.get(emp).name+'.');},
+  incNote(f){const kind=f.get('kind'),text=f.get('text').trim();if(!text&&!/sign/.test(kind))return toast('Write the details.',true);save('incident_note',{id:+f.get('id'),kind,text},'Added to the incident.');},
+  incCancel(f){if(!f.get('reason').trim())return toast('Write the reason.',true);save('incident_cancel',{id:+f.get('id'),reason:f.get('reason').trim()},'Entry cancelled.');},
   weekMake(f){
     const w=V.week,start=weekStart(w),rows=[];
     for(const e of M.staff(start))for(const d of range(start,addDays(w,6))){
@@ -461,7 +511,7 @@ document.addEventListener('change',e=>{
   if(t.id==='i-day'&&imp){imp.day=t.value;importView();}
   if(t.dataset.map&&imp){imp.map[t.dataset.map]=t.value===''?null:+t.value;importView();$('#i-out details').open=true;}
 });
-function route(){const h=location.hash.slice(1);const p=PAGES.some(x=>x[0]===h)?h:'aaj';if(p!==V.page){if(p!=='departments'&&V.page==='departments')V.dept='';if(p==='departments'&&V.dept==='none')V.dept='';scrollTo(0,0);}V.page=p;show();}
+function route(){const h=location.hash.slice(1);const p=[...PAGES,...ADMIN_PAGES].some(x=>x[0]===h)?h:'aaj';if(p!==V.page){V.iemp=V.inc='';if(p!=='departments'&&V.page==='departments')V.dept='';if(p==='departments'&&V.dept==='none')V.dept='';scrollTo(0,0);}V.page=p;show();}
 addEventListener('hashchange',route);
 addEventListener('beforeunload',e=>{if(Object.keys(V.edits).length||dirty())e.preventDefault();});
 // Keep the open day board fresh without disturbing someone who is typing.
