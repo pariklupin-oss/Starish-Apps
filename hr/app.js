@@ -166,20 +166,20 @@ discipline(){
   const all=M.d.incidents||[],E=x=>M.emp.get(x.emp_id),e=V.iemp?M.emp.get(+V.iemp):null,ok=all.filter(x=>!x.cancelled);
   if(e){
     const mine=all.filter(x=>x.emp_id===e.id&&(!V.inc||x.id===+V.inc)&&(!x.cancelled||V.icx)),n=k=>mine.filter(x=>!x.cancelled&&x.level===k).length;
-    return `<div class="bar"><h1><span class="co">Starish Autopac </span>${V.inc?'Incident record':'Discipline record'} <small>${esc(e.name)}, ${esc(e.code)}</small></h1><button class="line" data-do="incBack">${V.inc?'All incidents of this person':'Back to the list'}</button>${Store.demo?'':'<button class="line" data-do="print">Print or save PDF</button>'}<button data-do="incident" data-emp="${e.id}">Record incident</button></div>
+    return `<div class="bar"><h1><span class="co">Starish Autopac </span>${V.inc?'Incident record':'Discipline record'} <small>${esc(e.name)}, ${esc(e.code)}</small></h1><button class="line" data-do="incBack">${V.inc?'All incidents of this person':'Back to the list'}</button>${Store.demo||V.inc&&!mine[0]?'':`<button${V.inc?'':' class="line"'} data-do="print">${V.inc?'Print form for signature':'Print or save PDF'}</button>`}${V.inc?'':`<button data-do="incident" data-emp="${e.id}">Record incident</button>`}</div>
     <p>${esc([dname(M.deptOn(e,M.today)),e.designation].filter(Boolean).join(', '))}${V.inc?'':`. ${mine.filter(x=>!x.cancelled).length} incidents: ${n('Very serious')} very serious, ${n('Serious')} serious, ${n('Minor')} minor.`}</p>
     ${!V.inc&&all.some(x=>x.emp_id===e.id&&x.cancelled)?`<label class="chk noprint"><input type="checkbox" id="f-icx" data-bind="icx"${V.icx?' checked':''}>Show cancelled entries</label>`:''}
-    ${mine.map(x=>`<section class="inc${x.cancelled?' off':''}"><h2>${full(x.day)}${x.time_t?', '+x.time_t:''}: ${esc(x.kind)} <small>${x.level}</small></h2><dl>${[['What happened',x.detail],['Place',x.place],['Witness',x.witness],["Employee's explanation",x.reply],['Action taken',x.action],...x.notes.map(q=>[q.kind,(q.text?q.text+' ':'')+'('+stamp(q.on)+')']),['Recorded on',stamp(x.on)],['Cancelled',x.cancelled&&x.cancelled+' ('+stamp(x.cancelled_on)+')']].filter(r=>r[1]).map(r=>`<dt>${esc(r[0])}<dd>${esc(r[1])}`).join('')}</dl>
-      ${x.cancelled?'':`<div class="acts noprint"><button class="line" data-do="incNote" data-id="${x.id}">Add explanation or action</button>${V.inc?'':`<button class="line" data-do="incOne" data-id="${x.id}" data-emp="${e.id}">Open for printing and signature</button>`}<button class="link" data-do="incCancel" data-id="${x.id}">Cancel this entry</button></div>`}</section>`).join('')||empty('No incident is recorded for this person.')}
-    ${mine.length?'<div id="sign"><span>Employee ____________________</span><span>Witness ____________________</span><span>For the company ____________________</span></div>':''}`;
+    ${mine.map(x=>`<section class="inc${x.cancelled?' off':''}"><h2>${full(x.day)}${x.time_t?', '+x.time_t:''}: ${esc(x.kind)} <small>${x.level}</small></h2><dl>${[['What happened',x.detail],['Place',x.place],['Witness',x.witness],["Employee's explanation",x.reply],['Action taken',x.action],...x.notes.map(q=>[q.kind,(q.text?q.text+' ':'')+'('+stamp(q.on)+')']),['Recorded on',stamp(x.on)],['Cancelled',x.cancelled&&x.cancelled+' ('+stamp(x.cancelled_on)+')']].filter(r=>r[1]).map(r=>`<dt>${esc(r[0])}<dd>${esc(r[1])}`).join('')}<dt>Signed page<dd>${x.files.map(q=>`<span class="noprint"><button class="link" data-do="pageView" data-id="${q.id}">View ${q.type==='application/pdf'?'PDF':'photo'}</button> </span>uploaded ${stamp(q.on)}`).join('<br>')||'<span class="bad">Not uploaded yet</span>'}</dl>
+      ${x.cancelled?'':`<div class="acts noprint"><button class="line" data-do="incNote" data-id="${x.id}">Add explanation or action</button><button class="line" data-do="pageAdd" data-id="${x.id}">Upload signed page</button>${V.inc?'':`<button class="line" data-do="incOne" data-id="${x.id}" data-emp="${e.id}">Open form and signed page</button>`}<button class="link" data-do="incCancel" data-id="${x.id}">Cancel this entry</button></div>`}</section>`).join('')||empty('No incident is recorded for this person.')}
+    ${V.inc&&mine[0]?sheet(mine[0]):mine.length?'<div id="sign"><span>Employee ____________________</span><span>Witness ____________________</span><span>For the company ____________________</span></div>':''}`;
   }
   const l=ok.filter(x=>hit(E(x))&&(!V.dept||String(M.deptOn(E(x),M.today)??'none')===V.dept)&&(!V.ikind||x.kind===V.ikind)&&(!V.iyear||x.day.startsWith(V.iyear))),by=new Map();
   for(const x of l){const r=by.get(x.emp_id)||by.set(x.emp_id,{e:E(x),n:0,s:0,last:x}).get(x.emp_id);r.n++;if(x.level!=='Minor')r.s++;}
-  return `<div class="bar"><h1>Discipline <small>Only Admin can see this page</small></h1><button data-do="incident">Record incident</button>${ok.length?'<button class="line" data-do="incXlsx">Download Excel</button>':''}</div>
+  return `<div class="bar"><h1>Discipline <small>Only Admin can see this page</small></h1><button data-do="incident">Record incident</button>${ok.length?'<button class="line" data-do="incXlsx">Download Excel</button>':''}${Store.demo?'':'<button class="line" data-do="print">Print blank form</button>'}</div>
   ${ok.length?`<div class="bar"><input id="f-find" data-bind="find" type="search" placeholder="Name or code" value="${esc(V.find)}" aria-label="Name or code"><select id="f-dept" data-bind="dept" aria-label="Department">${dopt(V.dept,'All departments')}</select><select id="f-ikind" data-bind="ikind" aria-label="Type of incident">${opt([...new Set(ok.map(x=>x.kind))].map(k=>[k,k]),V.ikind,'All types')}</select><select id="f-iyear" data-bind="iyear" aria-label="Year">${opt([...new Set(ok.map(x=>x.day.slice(0,4)))].map(k=>[k,k]),V.iyear,'All years')}</select></div>
   ${l.length?`<h2>By person</h2><table class="stack"><thead><tr><th>Staff<th>Department<th class="r">Incidents<th class="r">Serious or very serious<th>Latest<th></tr></thead><tbody>${[...by.values()].sort((a,b)=>b.s-a.s||b.n-a.n).map(r=>`<tr><td>${esc(r.e.name)} <small>${esc(r.e.code)}${r.e.active?'':', left'}</small><td>${esc(dname(M.deptOn(r.e,M.today)))}<td class="r">${r.n}<td class="r">${r.s}<td>${dm(r.last.day)} ${r.last.day.slice(0,4)}<td><button class="line" data-do="incWho" data-emp="${r.e.id}">Full record</button></tr>`).join('')}</tbody></table>
-  <h2>All incidents</h2><table class="stack"><thead><tr><th>Date<th>Staff<th>Type<th>What happened<th>Action taken<th></tr></thead><tbody>${l.map(x=>{const a=[x.action,...x.notes.filter(q=>q.kind==='Action taken').map(q=>q.text)].filter(Boolean).at(-1);return `<tr><td>${dm(x.day)} ${x.day.slice(0,4)}<td>${esc(E(x).name)} <small>${esc(E(x).code)}</small><td>${esc(x.kind)}<small>${x.level}</small><td>${esc(x.detail)}<td>${esc(a||'None yet')}<td><button class="line" data-do="incOne" data-id="${x.id}" data-emp="${x.emp_id}">Open</button></tr>`;}).join('')}</tbody></table>`:'<p>No incident matches this search.</p>'}`
-  :empty('No incident has been recorded yet. Record each one on the day it happens, with what was seen and what the employee said, so that it can be shown at the appraisal.')}`;
+  <h2>All incidents</h2><table class="stack"><thead><tr><th>Date<th>Staff<th>Type<th>What happened<th>Action taken<th>Signed page<th></tr></thead><tbody>${l.map(x=>{const a=[x.action,...x.notes.filter(q=>q.kind==='Action taken').map(q=>q.text)].filter(Boolean).at(-1);return `<tr><td>${dm(x.day)} ${x.day.slice(0,4)}<td>${esc(E(x).name)} <small>${esc(E(x).code)}</small><td>${esc(x.kind)}<small>${x.level}</small><td>${esc(x.detail)}<td>${esc(a||'None yet')}<td>${x.files.length?'Uploaded':'<span class="bad">Pending</span>'}<td><button class="line" data-do="incOne" data-id="${x.id}" data-emp="${x.emp_id}">Open</button></tr>`;}).join('')}</tbody></table>`:'<p>No incident matches this search.</p>'}`
+  :empty('No incident has been recorded yet. Record each one on the day it happens, with what was seen and what the employee said, so that it can be shown at the appraisal.')}${sheet(null)}`;
 },
 setup(){
   const c=M.cfg,i=(k,l,t,x)=>`<label>${l}<input id="s-${k}" name="${k}" type="${t}" value="${esc(c[k])}" ${x||'min="0" step="any"'} required></label>`,h=(k,l)=>`<label>${l}<input id="s-${k}" name="${k}" type="number" value="${+(c[k]/60).toFixed(2)}" min="1" max="24" step="any" required></label>`;
@@ -236,6 +236,30 @@ function weekPlan(w){
 const KINDS=['Late coming or leaving early','Absent without informing','Left the work place','Sleeping on duty','Did not follow instructions','Fight, threat or abusive language','Safety rule broken','Careless work or damage','Theft or dishonesty','Alcohol, tobacco or drugs','Phone use on duty','Other'];
 const ACTIONS=['Verbal warning','Written warning','Asked for a written explanation','Suspended','Sent home for the day','Other action'];
 const stamp=t=>dm(t.slice(0,10))+' '+t.slice(0,4)+', '+t.slice(11);
+// The A4 form that the employee signs. Hindi stands beside English because it is for the shop floor. Without an incident it is a blank form.
+function sheet(x){
+  const e=x&&M.emp.get(x.emp_id),v=t=>x?esc(t||''):'',row=(...c)=>`<tr>${c.map(([en,hi,t,span])=>`<th>${en}<small>${hi}</small><td${span?` colspan="${span}"`:''}>${v(t)}`).join('')}</tr>`;
+  const box=(en,hi,t,h)=>`<div class="bx" style="min-height:${h}mm"><b>${en} <small>${hi}</small></b><p>${v(t)}</p></div>`,said=x?[x.reply,...x.notes.filter(q=>/explanation/.test(q.kind)).map(q=>q.text)].filter(Boolean).join('\n'):'',did=x?[x.action,...x.notes.filter(q=>q.kind==='Action taken').map(q=>q.text)].filter(Boolean).join('\n'):'';
+  const sig=(en,hi)=>`<div><i></i><b>${en}</b><small>${hi}</small><small>Date / तारीख: ______________</small></div>`;
+  return `<section class="sheet"><header><b>Starish Autopac</b><h2>Incident Report <small>घटना रिपोर्ट</small></h2><span>No. ${x?'INC-'+x.id:'____________'}</span></header>
+  <table>${row(['Employee name','कर्मचारी का नाम',e?.name],['Employee code','कोड',e?.code])}${row(['Department','विभाग',e&&dname(M.deptOn(e,x.day))],['Role','पद',e?.designation])}${row(['Date of incident','घटना की तारीख',x&&dm(x.day)+' '+x.day.slice(0,4)],['Time','समय',x?.time_t])}${row(['Place or machine','स्थान या मशीन',x?.place],['How serious','गंभीरता',x?.level])}${row(['Type of incident','घटना का प्रकार',x?.kind,3])}${row(['Witness','गवाह',x?.witness,3])}</table>
+  ${box('What happened','क्या हुआ',x?.detail,38)}${box("Employee's explanation",'कर्मचारी का स्पष्टीकरण',said,38)}${box('Action taken','की गई कार्रवाई',did,18)}
+  <p class="told">This report was read out and explained to me. My signature shows that I have been told about it. It does not mean that I agree with it.<br>यह रिपोर्ट मुझे पढ़कर सुनाई और समझाई गई है। मेरे हस्ताक्षर का अर्थ है कि मुझे इसकी जानकारी दी गई है। इसका अर्थ यह नहीं है कि मैं इससे सहमत हूँ।</p>
+  <div class="sig">${sig('Employee','कर्मचारी')}${sig('Witness','गवाह')}${sig('Supervisor','सुपरवाइज़र')}${sig('For the company','कंपनी की ओर से')}</div>
+  <p class="told">☐ Employee refused to sign / कर्मचारी ने हस्ताक्षर करने से मना किया</p></section>`;
+}
+// Photos are made smaller before they are sent, so that a phone picture uploads quickly and stays readable.
+async function readPage(file){
+  let blob=file,type=file.type;
+  if(type!=='application/pdf'){
+    const img=await createImageBitmap(file).catch(()=>{throw Error('This file cannot be read. Use a JPG or PNG photo, or a PDF.');}),k=Math.min(1,1800/Math.max(img.width,img.height)),c=document.createElement('canvas');
+    c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);
+    type='image/jpeg';blob=await new Promise(ok=>c.toBlob(ok,type,.82));
+  }
+  if(blob.size>4e6)throw Error('The PDF is larger than 4 MB. Upload a photo or a smaller PDF.');
+  const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=()=>no(Error('The file could not be read.'));r.readAsDataURL(blob);});
+  return {name:file.name,type,data};
+}
 const REASONS=['Absent or on leave','Extra workload','Weekly shift rotation','Machine breakdown or no job','Skill or training','Staff request','Performance or discipline','Roster correction','Other'];
 const why=()=>`<div class="form"><label>Reason for the change<select id="y-reason" name="reason" required>${opt(REASONS.map(r=>[r,r]),'','Choose a reason')}</select></label><label>Details (needed for Other)<input id="y-note" name="note" maxlength="200" placeholder="For example, who is absent"></label></div>`;
 const whyOk=f=>f.get('reason')!=='Other'||f.get('note').trim()?{reason:f.get('reason'),note:f.get('note').trim()}:(toast('Write the details of the reason.',true),null);
@@ -296,9 +320,16 @@ const DO={
     <label>Action taken<select id="x-action" name="action">${opt(ACTIONS.map(k=>[k,k]),'','None yet')}</select></label>
     <p class="small">A saved incident cannot be changed or deleted. You can add to it later, or cancel it with a reason.</p>`,'incident','Save incident');
   },
+  pageAdd(d){dialog('Upload signed page',`<input type="hidden" name="id" value="${d.id}"><p>Take a clear photo of the signed form, or choose a scan or PDF of it.</p><label>Photo or PDF<input id="x-file" name="file" type="file" accept="image/*,application/pdf" required></label>`,'pageAdd','Upload');},
+  async pageView(d){
+    try{const f=await Store.file(+d.id),url=URL.createObjectURL(new Blob([Uint8Array.from(atob(f.data.replace(/\s/g,'')),c=>c.charCodeAt(0))],{type:f.type}));
+      dialog('Signed page',`${f.type==='image/jpeg'?`<img class="page" src="${url}" alt="Signed incident form">`:''}<p><a href="${url}" download="${esc(f.name||'signed-page')}">Download ${f.type==='image/jpeg'?'photo':'PDF'}</a> <button type="button" class="link" data-do="pageHide" data-id="${d.id}">Remove, this is a wrong page</button></p>`);
+      $('#dlg').addEventListener('close',()=>setTimeout(()=>URL.revokeObjectURL(url),60000),{once:true});}catch(e){fail(e);}
+  },
+  pageHide(d){dialog('Remove this page',`<input type="hidden" name="id" value="${d.id}"><p>The page will no longer be shown with this incident.</p>`,'pageHide','Remove page');},
   incNote(d){dialog('Add to this incident',`<input type="hidden" name="id" value="${d.id}"><label>What are you adding<select id="x-nkind" name="kind">${opt(["Employee's explanation",'Action taken','Employee was told and signed','Employee refused to sign','Other note'].map(k=>[k,k]),'')}</select></label><label>Details<textarea id="x-text" name="text" rows="3"></textarea></label>`,'incNote','Save');},
   incCancel(d){dialog('Cancel this entry',`<input type="hidden" name="id" value="${d.id}"><p>Use this only for a wrong entry. It leaves the record and the counts, but stays stored with your reason.</p><label>Reason<input id="x-why" name="reason" required></label>`,'incCancel','Cancel entry');},
-  async incXlsx(){try{await xlsx();const s=XLSX.utils.aoa_to_sheet([['Date','Time','Code','Name','Department','Type','How serious','What happened','Place','Witness',"Employee's explanation",'Action taken','Added later','Recorded on'],...M.d.incidents.filter(x=>!x.cancelled).map(x=>{const e=M.emp.get(x.emp_id);return [x.day,x.time_t,e.code,e.name,dname(M.deptOn(e,M.today)),x.kind,x.level,x.detail,x.place,x.witness,x.reply,x.action,x.notes.map(q=>q.on+' '+q.kind+(q.text?': '+q.text:'')).join('\n'),x.on];})]);s['!cols']=[11,7,9,24,18,26,12,50,18,22,40,20,40,17].map(wch=>({wch}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,s,'Discipline');XLSX.writeFile(wb,'discipline-record-'+today()+'.xlsx');}catch(e){fail(e);}},
+  async incXlsx(){try{await xlsx();const s=XLSX.utils.aoa_to_sheet([['Date','Time','Code','Name','Department','Type','How serious','What happened','Place','Witness',"Employee's explanation",'Action taken','Added later','Signed page','Recorded on'],...M.d.incidents.filter(x=>!x.cancelled).map(x=>{const e=M.emp.get(x.emp_id);return [x.day,x.time_t,e.code,e.name,dname(M.deptOn(e,M.today)),x.kind,x.level,x.detail,x.place,x.witness,x.reply,x.action,x.notes.map(q=>q.on+' '+q.kind+(q.text?': '+q.text:'')).join('\n'),x.files.length?'Uploaded':'Pending',x.on];})]);s['!cols']=[11,7,9,24,18,26,12,50,18,22,40,20,40,12,17].map(wch=>({wch}));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,s,'Discipline');XLSX.writeFile(wb,'discipline-record-'+today()+'.xlsx');}catch(e){fail(e);}},
   day(d){if(dirty())return toast('Save the changed numbers first.',true);V.day=addDays(V.day,+d.n);show();},
   week(d){if(Object.keys(V.edits).length)return toast('Save or discard the roster changes first.',true);V.week=+d.n?addDays(V.week,+d.n):monday(today());show();},
   rcell(d){if(M.fixed(V.week))return toast('The roster of this week is fixed.',true);const cur=V.edits[d.k]||plan(d.k),nx={D:'N',N:'O',O:'D'}[cur];if(nx===plan(d.k))delete V.edits[d.k];else V.edits[d.k]=nx;draw();},
@@ -406,12 +437,18 @@ const FORM={
     const day=f.get('day'),on=new Set(f.getAll('emp').map(Number)),rows=[];
     for(const e of M.staff(day)){const s=on.has(e.id)?f.get('sh-'+e.id):'O';if(s!==M.plan(e,day))rows.push({emp_id:e.id,shift:s});}
     if(!rows.length)return toast('Nothing has changed.');save('offday',{day,rows},on.size+' staff on duty on '+dm(day)+'.');},
-  incident(f){
+  async pageAdd(f){
+    const file=f.get('file'),b=$('#dlg .acts button');if(!file?.size)return toast('Choose the photo or PDF.',true);
+    b.disabled=true;b.textContent='Uploading…';
+    try{const p=await readPage(file);if(await save('incident_file',{id:+f.get('id'),...p},'Signed page uploaded.'))return;}catch(e){toast(e.message,true);}
+    b.disabled=false;b.textContent='Upload';},
+  pageHide(f){save('incident_file_hide',{id:+f.get('id')},'Page removed.');},
+  async incident(f){
     if(!f.get('emp'))return toast('Choose the employee first.',true);if(!f.get('detail').trim())return toast('Write what happened.',true);
     const emp=+f.get('emp'),p={emp_id:emp};for(const k of ['day','time_t','place','kind','level','detail','witness','reply','action'])p[k]=f.get(k).trim();
-    save('incident',p,'Incident saved for '+M.emp.get(emp).name+'.');},
+    const r=await save('incident',p,'Incident saved. Print the form and take the signature.');if(r){V.iemp=String(emp);V.inc=String(r.id);draw();scrollTo(0,0);}},
   incNote(f){const kind=f.get('kind'),text=f.get('text').trim();if(!text&&!/sign/.test(kind))return toast('Write the details.',true);save('incident_note',{id:+f.get('id'),kind,text},'Added to the incident.');},
-  incCancel(f){if(!f.get('reason').trim())return toast('Write the reason.',true);save('incident_cancel',{id:+f.get('id'),reason:f.get('reason').trim()},'Entry cancelled.');},
+  async incCancel(f){if(!f.get('reason').trim())return toast('Write the reason.',true);if(await save('incident_cancel',{id:+f.get('id'),reason:f.get('reason').trim()},'Entry cancelled.')){V.inc='';draw();}},
   weekMake(f){
     const w=V.week,start=weekStart(w),rows=[];
     for(const e of M.staff(start))for(const d of range(start,addDays(w,6))){

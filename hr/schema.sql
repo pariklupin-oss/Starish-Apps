@@ -42,6 +42,9 @@ create index if not exists hr_change_day on hr_change(day);
 create table if not exists hr_incident(id bigint generated always as identity primary key, at timestamptz not null default now(), emp_id bigint not null references hr_emp, day date not null, time_t text not null default '' check(time_t~'^(\d\d:\d\d)?$'),
   place text not null default '', kind text not null check(trim(kind)<>''), level text not null check(level in('Minor','Serious','Very serious')), detail text not null check(trim(detail)<>''), witness text not null default '',
   reply text not null default '', action text not null default '', notes jsonb not null default '[]', cancelled text not null default '', cancelled_at timestamptz);
+-- The signed page of an incident, as a photo or PDF. A wrong upload is hidden, not deleted.
+create table if not exists hr_incident_file(id bigint generated always as identity primary key, incident_id bigint not null references hr_incident, at timestamptz not null default now(), name text not null default '', type text not null check(type in('image/jpeg','application/pdf')), data bytea not null check(length(data) between 1 and 4000000), removed boolean not null default false);
+create index if not exists hr_incident_file_inc on hr_incident_file(incident_id);
 create index if not exists hr_incident_emp on hr_incident(emp_id,day);
 create table if not exists hr_holiday(day date primary key, name text not null default '');
 create table if not exists hr_setting(key text primary key, value jsonb not null);
@@ -51,7 +54,7 @@ create table if not exists hr_fail(at timestamptz not null default now());
 create table if not exists hr_audit(id bigint generated always as identity primary key, at timestamptz not null default now(), role text, op text, p jsonb);
 
 do $$ declare t text; begin
-  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_shift','hr_day','hr_need','hr_seat','hr_week','hr_change','hr_incident','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
+  foreach t in array array['hr_dept','hr_emp','hr_post','hr_punch','hr_att','hr_roster','hr_move','hr_rate','hr_shift','hr_day','hr_need','hr_seat','hr_week','hr_change','hr_incident','hr_incident_file','hr_holiday','hr_setting','hr_pin','hr_session','hr_fail','hr_audit'] loop
     execute format('alter table public.%I enable row level security',t);
     execute format('revoke all on public.%I from anon, authenticated',t);
   end loop; end $$;
@@ -103,7 +106,7 @@ begin
    'holidays',(select coalesce(jsonb_agg(to_jsonb(x) order by day),'[]') from hr_holiday x),
    'settings',(select coalesce(jsonb_object_agg(key,value),'{}') from hr_setting),
    'rates',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_rate x))
-   ||case when r='admin' then jsonb_build_object('incidents',(select coalesce(jsonb_agg(to_jsonb(x)-'at'-'cancelled_at'||jsonb_build_object('on',to_char(at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI'),'cancelled_on',to_char(cancelled_at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI')) order by day desc,id desc),'[]') from hr_incident x)) else '{}' end;
+   ||case when r='admin' then jsonb_build_object('incidents',(select coalesce(jsonb_agg(to_jsonb(x)-'at'-'cancelled_at'||jsonb_build_object('on',to_char(at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI'),'cancelled_on',to_char(cancelled_at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI'),'files',(select coalesce(jsonb_agg(jsonb_build_object('id',f.id,'name',f.name,'type',f.type,'on',to_char(f.at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI')) order by f.id),'[]') from hr_incident_file f where f.incident_id=x.id and not f.removed)) order by day desc,id desc),'[]') from hr_incident x)) else '{}' end;
 end $$;
 
 create or replace function hr_save(p_token text, p_op text, p jsonb) returns jsonb language plpgsql security definer set search_path to 'public','extensions' as $$
@@ -179,7 +182,12 @@ begin
   when 'holiday_del' then delete from hr_holiday where day=(p->>'day')::date;
   when 'incident' then
     if (p->>'day')::date>(now() at time zone 'Asia/Kolkata')::date then return jsonb_build_object('error','The date of the incident is in the future.'); end if;
-    insert into hr_incident(emp_id,day,time_t,place,kind,level,detail,witness,reply,action) values((p->>'emp_id')::bigint,(p->>'day')::date,coalesce(p->>'time_t',''),coalesce(p->>'place',''),p->>'kind',p->>'level',p->>'detail',coalesce(p->>'witness',''),coalesce(p->>'reply',''),coalesce(p->>'action',''));
+    insert into hr_incident(emp_id,day,time_t,place,kind,level,detail,witness,reply,action) values((p->>'emp_id')::bigint,(p->>'day')::date,coalesce(p->>'time_t',''),coalesce(p->>'place',''),p->>'kind',p->>'level',p->>'detail',coalesce(p->>'witness',''),coalesce(p->>'reply',''),coalesce(p->>'action','')) returning jsonb_build_object('id',id) into res;
+  when 'incident_file' then -- {id,name,type,data}: data is base64
+    if length(coalesce(p->>'data',''))>5400000 then return jsonb_build_object('error','The file is too large. Use a file under 4 MB.'); end if;
+    if not exists(select 1 from hr_incident where id=(p->>'id')::bigint and cancelled='') then return jsonb_build_object('error','This incident was cancelled.'); end if;
+    insert into hr_incident_file(incident_id,name,type,data) values((p->>'id')::bigint,left(coalesce(p->>'name',''),200),p->>'type',decode(p->>'data','base64'));
+  when 'incident_file_hide' then update hr_incident_file set removed=true where id=(p->>'id')::bigint;
   when 'incident_note' then -- {id,kind,text}
     if trim(coalesce(p->>'kind',''))='' then return jsonb_build_object('error','Choose what you are adding.'); end if;
     update hr_incident set notes=notes||jsonb_build_object('on',to_char(now() at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI'),'kind',p->>'kind','text',coalesce(p->>'text','')) where id=(p->>'id')::bigint and cancelled='';
@@ -189,9 +197,20 @@ begin
     update hr_incident set cancelled=trim(p->>'reason'),cancelled_at=now() where id=(p->>'id')::bigint and cancelled='';
   when 'pin' then perform hr_set_pin(p->>'role',p->>'pin');
   else return jsonb_build_object('error','Unknown op'); end case;
-  insert into hr_audit(role,op,p) values(r,p_op,case when p_op='pin' then jsonb_build_object('role',p->>'role') when p_op in('punches','days') then jsonb_build_object('rows',jsonb_array_length(p)) when p_op='marks' then p->'rows' when p_op='week_fix' then jsonb_build_object('week',p->'week') else p end);
+  insert into hr_audit(role,op,p) values(r,p_op,case when p_op='pin' then jsonb_build_object('role',p->>'role') when p_op in('punches','days') then jsonb_build_object('rows',jsonb_array_length(p)) when p_op='incident_file' then p-'data' when p_op='marks' then p->'rows' when p_op='week_fix' then jsonb_build_object('week',p->'week') else p end);
   return res||jsonb_build_object('ok',true);
 end $$;
 
+-- One signed page. Admin only.
+create or replace function hr_file(p_token text, p_id bigint) returns jsonb language plpgsql stable security definer set search_path to 'public','extensions' as $$
+declare r text:=hr_role(p_token);
+begin
+  if r is null then return jsonb_build_object('error','login'); end if;
+  if r<>'admin' then return jsonb_build_object('error','Not found.'); end if;
+  return coalesce((select jsonb_build_object('name',name,'type',type,'data',encode(data,'base64')) from hr_incident_file where id=p_id and not removed),jsonb_build_object('error','Not found.'));
+end $$;
+
+revoke all on function hr_file(text,bigint) from public, anon, authenticated;
+grant execute on function hr_file(text,bigint) to anon, authenticated;
 revoke all on function hr_set_pin(text,text), hr_role(text), hr_login(text), hr_load(text,date,date), hr_save(text,text,jsonb) from public, anon, authenticated;
 grant execute on function hr_login(text), hr_load(text,date,date), hr_save(text,text,jsonb) to anon, authenticated;

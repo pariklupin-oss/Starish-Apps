@@ -14,6 +14,7 @@ function live(){
   return {demo:false,get signedIn(){return !!token;},
     async login(pin){const j=await rpc('hr_login',{p_pin:pin});token=j.token;try{sessionStorage.setItem('hr_token',token);}catch(e){}},
     logout(){token='';try{sessionStorage.removeItem('hr_token');}catch(e){}},
+    file:id=>rpc('hr_file',{p_token:token,p_id:id}),
     load:(a,b)=>rpc('hr_load',{p_token:token,p_from:a,p_to:b}),
     async save(op,p){
       if(!Array.isArray(p)||p.length<=2000)return rpc('hr_save',{p_token:token,p_op:op,p});
@@ -21,7 +22,7 @@ function live(){
     }};
 }
 function demo(){
-  const S=sample(),today=()=>HR.fromMin(HR.plantNow()).slice(0,10);let id=9000;
+  const S=sample(),today=()=>HR.fromMin(HR.plantNow()).slice(0,10);let id=9000;const files=new Map();
   const byCode=c=>S.emps.find(e=>e.code===String(c).trim().toUpperCase());
   const put=(rows,same,row)=>{const i=rows.findIndex(same);if(i<0)rows.push(row);else rows[i]=row;};
   const dept=n=>{n=String(n||'').trim();if(!n)return null;let d=S.depts.find(x=>x.name.toLowerCase()===n.toLowerCase());if(!d)S.depts.push(d={id:++id,name:n,active:true});return d.id;};
@@ -34,7 +35,9 @@ function demo(){
     seats(p){for(const x of p)put(S.seats,a=>a.emp_id===x.emp_id&&a.day===x.day,x);},
     change(p){ops.roster(p.rows);ops.seats(p.seats);for(const x of p.log)S.changes.push({id:++id,role:'admin',on:HR.fromMin(HR.plantNow()),...x});},
     offday(p){ops.roster(p.rows.map(x=>({...x,day:p.day})));},
-    incident(p){S.incidents.unshift({id:++id,on:HR.fromMin(HR.plantNow()),notes:[],cancelled:'',cancelled_on:null,...p});S.incidents.sort((a,b)=>a.day<b.day?1:a.day>b.day?-1:b.id-a.id);},
+    incident(p){const n=++id;S.incidents.unshift({id:n,files:[],on:HR.fromMin(HR.plantNow()),notes:[],cancelled:'',cancelled_on:null,...p});S.incidents.sort((a,b)=>a.day<b.day?1:a.day>b.day?-1:b.id-a.id);return {id:n};},
+    incident_file(p){const n=++id;files.set(n,p);S.incidents.find(x=>x.id===p.id).files.push({id:n,name:p.name,type:p.type,on:HR.fromMin(HR.plantNow())});},
+    incident_file_hide(p){for(const x of S.incidents)x.files=x.files.filter(f=>f.id!==p.id);},
     incident_note(p){S.incidents.find(x=>x.id===p.id).notes.push({on:HR.fromMin(HR.plantNow()),kind:p.kind,text:p.text});},
     incident_cancel(p){Object.assign(S.incidents.find(x=>x.id===p.id),{cancelled:p.reason,cancelled_on:HR.fromMin(HR.plantNow())});},
     week_fix(p){ops.roster(p.rows);ops.seats(p.seats);S.weeks.push({week:p.week,on:today(),by:'admin'});},week_open(p){S.weeks=S.weeks.filter(w=>w.week!==p.week);},
@@ -50,7 +53,7 @@ function demo(){
     settings(p){Object.assign(S.settings,p);},
     holiday(p){put(S.holidays,h=>h.day===p.day,p);},holiday_del(p){S.holidays=S.holidays.filter(h=>h.day!==p.day);},pin(){}
   };
-  return {demo:true,signedIn:true,async login(){},logout(){},
+  return {demo:true,signedIn:true,async file(n){return files.get(n);},async login(){},logout(){},
     async load(a,b){const inn=d=>d>=a&&d<=b;return JSON.parse(JSON.stringify({...S,role:'admin',punches:S.punches.filter(r=>inn(r[1].slice(0,10))),att:S.att.filter(r=>inn(r.day)),days:S.days.filter(r=>inn(r[1])),roster:S.roster.filter(r=>inn(r.day)),moves:S.moves.filter(m=>!m.cancelled)}));},
     async save(op,p){return {ok:true,...(ops[op](JSON.parse(JSON.stringify(p)))||{})};}};
 }
@@ -77,7 +80,7 @@ function sample(){
       }
     }
   });
-  const inc=(id,emp_id,ago,kind,level,detail,reply,action)=>({id,emp_id,day:HR.addDays(today,-ago),on:HR.addDays(today,-ago)+' 19:10',time_t:'11:30',place:'Shop floor',kind,level,detail,witness:'Shift supervisor',reply,action,notes:[],cancelled:'',cancelled_on:null});
+  const inc=(id,emp_id,ago,kind,level,detail,reply,action)=>({id,emp_id,day:HR.addDays(today,-ago),on:HR.addDays(today,-ago)+' 19:10',time_t:'11:30',place:'Shop floor',kind,level,detail,witness:'Shift supervisor',reply,action,notes:[],files:[],cancelled:'',cancelled_on:null});
   S.incidents.push(inc(3,112,4,'Safety rule broken','Serious','Opened the machine guard while the machine was running.','Said the board was jammed and the line was waiting.','Written warning'),inc(2,130,16,'Left the work place','Minor','Was away from the machine for 40 minutes without telling anyone.','','Verbal warning'),inc(1,112,33,'Late coming or leaving early','Minor','Came 50 minutes late for the third time in the week.','Said the bus was late.','Verbal warning'));
   const y=HR.addDays(today,-1);S.att.push({emp_id:104,day:today,status:'L',shift:null,in_at:null,out_at:null,ot_min:null,note:'Family wedding'});
   S.moves.push({id:1,emp_id:160,to_dept:2,day_from:y,day_to:HR.addDays(today,2),reason:'Extra printing work',cancelled:false});
