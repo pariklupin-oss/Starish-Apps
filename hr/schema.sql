@@ -85,7 +85,9 @@ begin
    'posts',(select coalesce(jsonb_agg(to_jsonb(x) order by id),'[]') from hr_post x),
    'punches',(select coalesce(jsonb_agg(jsonb_build_array(emp_id,to_char(at,'YYYY-MM-DD HH24:MI'),dir)),'[]') from hr_punch where at>=p_from and at<p_to+1),
    'att',(select coalesce(jsonb_agg(jsonb_build_object('emp_id',emp_id,'day',day,'status',status,'shift',shift,'in_at',to_char(in_at,'YYYY-MM-DD HH24:MI'),'out_at',to_char(out_at,'YYYY-MM-DD HH24:MI'),'ot_min',ot_min,'note',note,'src',src)),'[]') from hr_att where day between p_from and p_to),
-   'needs',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_need x where day<=p_to and day>=coalesce((select max(y.day) from hr_need y where y.dept_id=x.dept_id and y.day<=p_from),p_from)),
+   'needs',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_need x where day<=p_to and (day>=p_from
+     -- before the range: the latest entry for working days and the latest one for Sundays
+     or day=(select max(y.day) from hr_need y where y.dept_id=x.dept_id and y.day<p_from and (extract(isodow from y.day)=7)=(extract(isodow from x.day)=7) and not exists(select 1 from hr_holiday h where h.day=y.day)))),
    'seats',(select coalesce(jsonb_agg(to_jsonb(x)),'[]') from hr_seat x where day<=p_to and day>=coalesce((select max(y.day) from hr_seat y where y.emp_id=x.emp_id and y.day<=p_from),p_from)),
    'weeks',(select coalesce(jsonb_agg(jsonb_build_object('week',week,'on',to_char(fixed_at at time zone 'Asia/Kolkata','YYYY-MM-DD'),'by',by_role)),'[]') from hr_week),
    'changes',(select coalesce(jsonb_agg(to_jsonb(x)-'at'||jsonb_build_object('on',to_char(at at time zone 'Asia/Kolkata','YYYY-MM-DD HH24:MI')) order by id),'[]') from hr_change x where day between p_from and p_to),
@@ -131,6 +133,9 @@ begin
     insert into hr_roster select (x->>'emp_id')::bigint,(x->>'day')::date,x->>'shift' from jsonb_array_elements(p->'rows') x on conflict(emp_id,day) do update set shift=excluded.shift;
     insert into hr_seat select (x->>'emp_id')::bigint,(x->>'day')::date,(x->>'post_id')::bigint from jsonb_array_elements(p->'seats') x on conflict(emp_id,day) do update set post_id=excluded.post_id;
     insert into hr_change(role,emp_id,day,days,from_post,to_post,from_shift,to_shift,reason,note) select r,(x->>'emp_id')::bigint,(x->>'day')::date,(x->>'days')::int,(x->>'from_post')::bigint,(x->>'to_post')::bigint,x->>'from_shift',x->>'to_shift',x->>'reason',coalesce(x->>'note','') from jsonb_array_elements(p->'log') x;
+  when 'offday' then -- {day,rows:[{emp_id,shift}]}: who works on a Sunday or holiday. Allowed in a fixed week too, because it is decided late.
+    if extract(isodow from (p->>'day')::date)<>7 and not exists(select 1 from hr_holiday where day=(p->>'day')::date) then return jsonb_build_object('error','This is a normal working day.'); end if;
+    insert into hr_roster select (x->>'emp_id')::bigint,(p->>'day')::date,x->>'shift' from jsonb_array_elements(p->'rows') x on conflict(emp_id,day) do update set shift=excluded.shift;
   when 'week_fix' then -- {week,rows:[roster],seats:[...]}: saves the whole week and closes it in one step
     if exists(select 1 from hr_week where week=(p->>'week')::date) then return jsonb_build_object('error','This week is already fixed.'); end if;
     if exists(select 1 from jsonb_array_elements((p->'rows')||(p->'seats')) x where (x->>'day')::date not between (p->>'week')::date and (p->>'week')::date+6) then return jsonb_build_object('error','A date is outside this week.'); end if;

@@ -33,6 +33,7 @@ function demo(){
     needs(p){for(const x of p)put(S.needs,a=>a.dept_id===x.dept_id&&a.day===x.day,x);},
     seats(p){for(const x of p)put(S.seats,a=>a.emp_id===x.emp_id&&a.day===x.day,x);},
     change(p){ops.roster(p.rows);ops.seats(p.seats);for(const x of p.log)S.changes.push({id:++id,role:'admin',on:HR.fromMin(HR.plantNow()),...x});},
+    offday(p){ops.roster(p.rows.map(x=>({...x,day:p.day})));},
     week_fix(p){ops.roster(p.rows);ops.seats(p.seats);S.weeks.push({week:p.week,on:today(),by:'admin'});},week_open(p){S.weeks=S.weeks.filter(w=>w.week!==p.week);},
     punches(p){const seen=new Set(S.punches.map(r=>r[0]+r[1]));let added=0;for(const [c,t,d] of p){const e=byCode(c);if(e&&!seen.has(e.id+t)){seen.add(e.id+t);S.punches.push([e.id,t,d]);added++;}}return {added};},
     marks(p){S.att=S.att.filter(a=>!(a.src==='file'&&p.days.includes(a.day)&&p.codes.includes(S.emps.find(e=>e.id===a.emp_id).code)));for(const [c,day,status] of p.rows){const e=byCode(c);if(e&&!S.att.some(a=>a.emp_id===e.id&&a.day===day))S.att.push({emp_id:e.id,day,status,shift:null,in_at:null,out_at:null,ot_min:null,note:'',src:'file'});}},

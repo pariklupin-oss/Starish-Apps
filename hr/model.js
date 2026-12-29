@@ -72,6 +72,10 @@ class Model{
     this.d=data;this.cfg=settings(data.settings);this.now=now;this.today=fromMin(now).slice(0,10);
     this.emp=new Map(data.emps.map(e=>[e.id,e]));this.dept=new Map(data.depts.map(x=>[x.id,x]));
     const group=(rows,f)=>{const m=new Map();for(const r of rows){const k=f(r);(m.get(k)||m.set(k,[]).get(k)).push(r);}return m;};
+    // The weekday on which most of the staff is off. The plant counts as closed then, even though some people come to work.
+    const wd=[0,0,0,0,0,0,0];for(const e of data.emps)if(e.active&&e.weekly_off!=null)wd[e.weekly_off]++;
+    this.offDay=Math.max(...wd)>data.emps.filter(e=>e.active).length/2?wd.indexOf(Math.max(...wd)):null;
+    this.got=new Set((data.days||[]).map(r=>r[1]));
     this.ros=new Map(data.roster.map(r=>[r.emp_id+'|'+r.day,r.shift]));
     this.rosBy=group(data.roster.filter(r=>r.shift!=='O').sort((a,b)=>a.day<b.day?-1:1),r=>r.emp_id);
     this.att=new Map(data.att.map(r=>[r.emp_id+'|'+r.day,r]));
@@ -97,6 +101,12 @@ class Model{
     }
     for(const r of data.att)if(r.status!=='L'&&r.status!=='O')this.has.add(r.day+(r.shift||'D'));
   }
+  closed(day){return this.hol.has(day)||weekday(day)===this.offDay;}
+  // Past days in the last week for which no attendance report was uploaded.
+  missing(){
+    const first=[...this.got].sort()[0];if(!first)return [];
+    return range(addDays(this.today,-7),addDays(this.today,-1)).filter(d=>d>=first&&!this.got.has(d)&&!this.hol.has(d));
+  }
   employed(e,day){return (!e.joined||e.joined<=day)&&(!e.left_on||day<e.left_on)&&(e.active||(e.left_on&&day<e.left_on));}
   // The shift the attendance app gave this person that day, or the closest day on record.
   ownId(e,day){let x=null;for(const r of this.dsh.get(e.id)||[]){if(r[1]>day&&x)break;x=r;}return x?x[2]:null;}
@@ -107,10 +117,11 @@ class Model{
     if(this.hol.has(day)||e.weekly_off===weekday(day))return 'O';
     return this.usual(e,day);
   }
+  // Sundays and holidays do not count here, because extra work on them may be in another shift.
   // The latest of: the shift last worked (within a week) and the shift last planned on the roster (within a month).
   usual(e,day){
-    let l=null;for(const s of this.last.get(e.id)||[])if(s.day<day&&dayNo(day)-dayNo(s.day)<=7)l=s;
-    for(const r of this.rosBy.get(e.id)||[])if(r.day<day&&dayNo(day)-dayNo(r.day)<=31&&(!l||r.day>l.day))l=r;
+    let l=null;for(const s of this.last.get(e.id)||[])if(s.day<day&&dayNo(day)-dayNo(s.day)<=7&&!this.closed(s.day))l=s;
+    for(const r of this.rosBy.get(e.id)||[])if(r.day<day&&!this.closed(r.day)&&dayNo(day)-dayNo(r.day)<=31&&(!l||r.day>l.day))l=r;
     return l?l.shift:this.own(e,day)?.cls||e.shift||'D';
   }
   // The machine position a person works at. It stays in force until changed; a later transfer to another department suspends it.
@@ -127,9 +138,11 @@ class Model{
   // st: P present, H half day, A absent, L leave, O off, W shift not started yet, X no attendance data received
   at(e,day){
     const k=e.id+'|'+day;let v=this.cache.get(k);if(v)return v;
-    const c=this.cfg,plan=this.plan(e,day),m=this.att.get(k),s=this.ses.get(k);
+    const c=this.cfg,plan=this.plan(e,day),s=this.ses.get(k),rest=this.hol.has(day)||e.weekly_off===weekday(day);let m=this.att.get(k);
+    // Someone chosen for duty on a Sunday or holiday is due, even if the attendance app lists the day as a weekly off.
+    if(m&&m.src==='file'&&m.status==='O'&&rest&&plan!=='O')m=null;
     v={e,day,plan,shift:plan==='O'?this.usual(e,day):plan,dept:this.deptOn(e,day),st:'',in:null,out:null,work:0,ot:0,note:'',manual:!!m&&m.src!=='file'};
-    const off=plan==='O'||!!m&&m.status==='O';
+    const free=plan==='O'||!!m&&m.status==='O',off=free||rest;  // free: need not come; off: the off-day overtime setting applies, planned or not
     if(m&&!(m.src==='file'&&s)){
       v.st=m.status;if(m.shift)v.shift=m.shift;v.note=m.note||'';
       v.in=m.in_at?toMin(m.in_at):null;v.out=m.out_at?toMin(m.out_at):null;
@@ -141,11 +154,11 @@ class Model{
       if(s.in==null)v.flag='IN punch missing';
       else if(s.out==null&&this.now-s.in>17*60)v.flag='OUT punch missing';
       else if(s.out!=null&&!off&&v.work<c.half_min&&this.now-s.out>240)v.st='H';
-    }else if(off)v.st='O';
+    }else if(free)v.st='O';
     else{
       const o=this.own(e,day),b=mins(plan==='N'?c.night_start:c.day_start);
       const start=dayNo(day)*DAY+(o&&o.cls===plan?(plan==='N'?Math.max(o.s,b):o.s):b);
-      v.st=this.now<start+c.wait_min?'W':this.has.has(day+plan)?'A':'X';
+      v.st=this.now<start+c.wait_min?'W':this.has.has(day+plan)||rest&&this.got.has(plan==='N'?addDays(day,1):day)?'A':'X';
     }
     v.here=v.st==='P'||v.st==='H';
     this.cache.set(k,v);return v;
@@ -167,10 +180,15 @@ class Model{
   otAmount(v){if(!v.ot)return 0;const r=this.otRate(v.e,v.day);return r==null?null:v.ot/60*r;}
   staff(day){return this.d.emps.filter(e=>this.employed(e,day));}
   // The requirement entered for a date stays in force until a later date changes it.
-  needRow(dept,day){let x=null;for(const r of this.needs.get(dept)||[])if(r.day<=day)x=r;return x;}
+  // Working days and Sundays are separate: a Sunday number is used on later Sundays only, a holiday number on that day only.
+  needRow(dept,day){
+    const hol=this.hol.has(day),shut=this.closed(day);
+    let x=null;for(const r of this.needs.get(dept)||[])if(r.day<=day&&(hol?r.day===day:this.closed(r.day)===shut&&!this.hol.has(r.day)))x=r;return x;
+  }
   // Before the first dated entry, the standard numbers per machine are used.
   need(dept,shift,day){
     const pick=x=>shift==='D'?+x.need_d:shift==='N'?+x.need_n:+x.need_d+ +x.need_n,r=this.needRow(dept,day);if(r)return pick(r);
+    if(this.closed(day))return 0;
     let n=0;for(const p of this.d.posts)if(p.active&&p.dept_id===dept)n+=pick(p);return n;
   }
   // One line per department for one day. shift '' = both.
@@ -209,7 +227,7 @@ class Model{
     for(const day of from>end?[]:range(from,end)){
       const vs=this.staff(day).map(e=>this.at(e,day));
       if(vs.some(v=>v.st==='W')||!vs.some(v=>v.here)||vs.filter(v=>v.st==='X').length>vs.length*.2)continue;       // skip days with no or part data
-      const due=vs.filter(v=>v.st!=='O').length,open=due>=vs.length*.3;  // plant closed (Sunday, holiday)
+      const open=!this.closed(day);  // Sundays and holidays say nothing about the normal requirement
       if(open){used++;for(const r of rows.values()){const a=this.need(r.id,'D',day),b=this.need(r.id,'N',day);r.sumD+=a;r.sumN+=b;r.peak=Math.max(r.peak,a+b);}}
       for(const v of vs){
         const r=rows.get(v.dept);if(!r)continue;
